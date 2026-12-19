@@ -24,6 +24,35 @@ namespace sherpa_onnx {
 struct Qwen3DecodeProfile;
 struct Qwen3DecodeStatus;
 
+// Generated tokens only. Padding on the input side is never examined here.
+// The alternate terminator is opt-in on each stream, not on the shared model.
+class Qwen3StopTokens {
+ public:
+  Qwen3StopTokens(const OfflineStream &stream, int64_t eos, int64_t pad,
+                  int64_t endoftext)
+      : eos_(eos),
+        pad_(pad),
+        endoftext_(endoftext),
+        allow_endoftext_(
+            stream.GetOptionInt("qwen3_endoftext_as_eos", 0) == 1) {}
+
+  bool RetryFirst(int64_t id) const { return id >= 0 && id == eos_; }
+
+  bool IsEos(int64_t id) const {
+    return id >= 0 && (id == eos_ || (allow_endoftext_ && id == endoftext_));
+  }
+
+  bool IsUnexpected(int64_t id) const {
+    return id >= 0 && !IsEos(id) && (id == pad_ || id == endoftext_);
+  }
+
+ private:
+  int64_t eos_;
+  int64_t pad_;
+  int64_t endoftext_;
+  bool allow_endoftext_;
+};
+
 // Trims trailing near-silent frames from audio_features (shape [1, A, H]).
 // If every frame's energy stays below the silence threshold, the tensor is
 // returned unmodified and, when |all_silent| is not null, |*all_silent| is

@@ -1169,12 +1169,7 @@ OfflineRecognitionResult OfflineRecognizerQwen3ASRImpl::GenerateText(
   status.eos_id = eos_id;
   const int64_t pad_id = tokenizer_->GetPadTokenId();
   const int64_t endoftext_id = tokenizer_->GetTokenId("<|endoftext|>");
-  const auto is_unexpected_stop_token =
-      [eos_id, pad_id, endoftext_id](int64_t token_id) {
-        return token_id >= 0 && token_id != eos_id &&
-               ((pad_id >= 0 && token_id == pad_id) ||
-                (endoftext_id >= 0 && token_id == endoftext_id));
-      };
+  const Qwen3StopTokens stop_tokens(*stream, eos_id, pad_id, endoftext_id);
 
   auto log_shape = logits.GetTensorTypeAndShapeInfo().GetShape();
   if (log_shape.size() < 3 || log_shape[2] <= 0) {
@@ -1218,7 +1213,7 @@ OfflineRecognitionResult OfflineRecognizerQwen3ASRImpl::GenerateText(
     }
   }
 
-  if (next_id == eos_id) {
+  if (stop_tokens.RetryFirst(next_id)) {
     status.first_eos_overridden = true;
     if (config_.model_config.debug) {
       float abs_max = TensorAbsMax(logits, 1LL << 20);
@@ -1249,13 +1244,13 @@ OfflineRecognitionResult OfflineRecognizerQwen3ASRImpl::GenerateText(
                                                 temperature, top_p, eos_id);
 
     status.replacement_token_id = next_id;
-    if (next_id == eos_id) {
-      status.stop_token_id = next_id;
-      result.text = "";
-      return finish("eos");
-    }
   }
-  if (is_unexpected_stop_token(next_id)) {
+  if (stop_tokens.IsEos(next_id)) {
+    status.stop_token_id = next_id;
+    result.text = "";
+    return finish("eos");
+  }
+  if (stop_tokens.IsUnexpected(next_id)) {
     SHERPA_ONNX_LOGE(
         "qwen3-asr: first generated token is padding/endoftext; "
         "returning an empty result");
@@ -1348,12 +1343,12 @@ OfflineRecognitionResult OfflineRecognizerQwen3ASRImpl::GenerateText(
           ProfileElapsedMs(token_sample_start);
     }
 
-    if (next_id == eos_id) {
+    if (stop_tokens.IsEos(next_id)) {
       status.reason = "eos";
       status.stop_token_id = next_id;
       break;
     }
-    if (is_unexpected_stop_token(next_id)) {
+    if (stop_tokens.IsUnexpected(next_id)) {
       status.reason = "unexpected_stop_token";
       status.stop_token_id = next_id;
       SHERPA_ONNX_LOGE(

@@ -7,12 +7,56 @@
 
 #include <array>
 #include <cstring>
+#include <future>
 
 #include "gtest/gtest.h"
 #include "sherpa-onnx/csrc/onnx-utils.h"
 #include "sherpa-onnx/csrc/qwen3-repetition.h"
 
 namespace sherpa_onnx {
+
+TEST(Qwen3StopTokens, PerStreamIsolation) {
+  OfflineStream legacy, dual;
+  dual.SetOption("qwen3_endoftext_as_eos", "1");
+  auto check = [](const OfflineStream &s, bool enabled) {
+    Qwen3StopTokens stop(s, 45, 43, 43);
+    return stop.RetryFirst(45) && !stop.RetryFirst(43) && stop.IsEos(45) &&
+           stop.IsEos(43) == enabled && stop.IsUnexpected(43) != enabled &&
+           !stop.IsUnexpected(45) && !stop.IsEos(7);
+  };
+  EXPECT_TRUE(check(legacy, false));
+  EXPECT_TRUE(check(dual, true));
+  auto task = std::async(std::launch::async, [&] {
+    for (int i = 0; i != 1000; ++i) {
+      if (!check(dual, true)) return false;
+    }
+    return true;
+  });
+  for (int i = 0; i != 1000; ++i) ASSERT_TRUE(check(legacy, false));
+  EXPECT_TRUE(task.get());
+  dual.SetOption("qwen3_endoftext_as_eos", "0");
+  EXPECT_TRUE(check(dual, false));
+  legacy.SetOption("qwen3_endoftext_as_eos", "2");
+  EXPECT_TRUE(check(legacy, false));
+}
+
+TEST(Qwen3StopTokens, OnlyRecognizedEndMarkersTerminateNormally) {
+  OfflineStream stream;
+  stream.SetOption("qwen3_endoftext_as_eos", "1");
+  Qwen3StopTokens distinct(stream, 45, 40, 43);
+  EXPECT_TRUE(distinct.IsUnexpected(40));
+  EXPECT_FALSE(distinct.IsEos(40));
+  EXPECT_TRUE(distinct.IsEos(43));
+  EXPECT_FALSE(distinct.IsUnexpected(43));
+  Qwen3StopTokens missing(stream, 45, 43, -1);
+  EXPECT_TRUE(missing.IsUnexpected(43));
+  EXPECT_FALSE(missing.IsEos(43));
+  EXPECT_FALSE(missing.IsEos(-1));
+  EXPECT_FALSE(missing.IsUnexpected(-1));
+  Qwen3StopTokens invalid(stream, -1, -1, -1);
+  EXPECT_FALSE(invalid.IsEos(-1));
+  EXPECT_FALSE(invalid.RetryFirst(-1));
+}
 
 // Regression test for https://github.com/k2-fsa/sherpa-onnx/issues/3509
 //
