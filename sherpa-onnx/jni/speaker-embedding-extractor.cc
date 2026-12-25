@@ -34,7 +34,7 @@ static SpeakerEmbeddingExtractorConfig GetSpeakerEmbeddingExtractorConfig(
 SHERPA_ONNX_EXTERN_C
 JNIEXPORT jlong JNICALL
 Java_com_k2fsa_sherpa_onnx_SpeakerEmbeddingExtractor_newFromAsset(
-    JNIEnv *env, jobject /*obj*/, jobject asset_manager, jobject _config) {
+    JNIEnv *env, jobject /*obj*/, jobject asset_manager, jobject _config) try {
 #if __ANDROID_API__ >= 9
   AAssetManager *mgr = AAssetManager_fromJava(env, asset_manager);
   if (!mgr) {
@@ -60,12 +60,17 @@ Java_com_k2fsa_sherpa_onnx_SpeakerEmbeddingExtractor_newFromAsset(
       config);
 
   return (jlong)extractor;
+} catch (const std::exception &e) {
+  RethrowCxxExceptionAsJava(env, e, "Failed to create SpeakerEmbeddingExtractor");
+  return 0;
+} catch (...) {
+  return 0;
 }
 
 SHERPA_ONNX_EXTERN_C
 JNIEXPORT jlong JNICALL
 Java_com_k2fsa_sherpa_onnx_SpeakerEmbeddingExtractor_newFromFile(
-    JNIEnv *env, jobject /*obj*/, jobject _config) {
+    JNIEnv *env, jobject /*obj*/, jobject _config) try {
   bool ok = false;
   auto config =
       sherpa_onnx::GetSpeakerEmbeddingExtractorConfig(env, _config, &ok);
@@ -85,6 +90,11 @@ Java_com_k2fsa_sherpa_onnx_SpeakerEmbeddingExtractor_newFromFile(
   auto extractor = new sherpa_onnx::SpeakerEmbeddingExtractor(config);
 
   return (jlong)extractor;
+} catch (const std::exception &e) {
+  RethrowCxxExceptionAsJava(env, e, "Failed to create SpeakerEmbeddingExtractor");
+  return 0;
+} catch (...) {
+  return 0;
 }
 
 SHERPA_ONNX_EXTERN_C
@@ -128,16 +138,24 @@ JNIEXPORT jfloatArray JNICALL
 Java_com_k2fsa_sherpa_onnx_SpeakerEmbeddingExtractor_compute(JNIEnv *env,
                                                              jobject /*obj*/,
                                                              jlong ptr,
-                                                             jlong stream_ptr) {
+                                                             jlong stream_ptr) try {
   auto extractor =
       reinterpret_cast<sherpa_onnx::SpeakerEmbeddingExtractor *>(ptr);
   auto stream = reinterpret_cast<sherpa_onnx::OnlineStream *>(stream_ptr);
+  if (!extractor || !stream) return nullptr;
 
   std::vector<float> embedding = extractor->Compute(stream);
-  jfloatArray embedding_arr = env->NewFloatArray(embedding.size());
-  env->SetFloatArrayRegion(embedding_arr, 0, embedding.size(),
-                           embedding.data());
-  return embedding_arr;
+  const int32_t dim = extractor->Dim();
+  if (dim <= 0 || embedding.size() != static_cast<size_t>(dim)) return nullptr;
+  jfloatArray embedding_arr = env->NewFloatArray(dim);
+  if (!embedding_arr) return nullptr;
+  env->SetFloatArrayRegion(embedding_arr, 0, dim, embedding.data());
+  return env->ExceptionCheck() ? nullptr : embedding_arr;
+} catch (const std::exception &e) {
+  RethrowCxxExceptionAsJava(env, e, "Failed to compute speaker embedding");
+  return nullptr;
+} catch (...) {
+  return nullptr;
 }
 
 SHERPA_ONNX_EXTERN_C

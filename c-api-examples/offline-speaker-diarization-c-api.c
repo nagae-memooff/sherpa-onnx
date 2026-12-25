@@ -85,12 +85,16 @@ int main() {
   // use
   // config.clustering.threshold = 0.5; // You need to tune this threshold
 
+  const SherpaOnnxOfflineSpeakerDiarizationResult *result = NULL;
+  const SherpaOnnxOfflineSpeakerDiarizationSegment *segments = NULL;
+  int32_t num_segments = 0;
+  int status = -1;
   const SherpaOnnxOfflineSpeakerDiarization *sd =
       SherpaOnnxCreateOfflineSpeakerDiarization(&config);
 
   if (!sd) {
     fprintf(stderr, "Failed to initialize offline speaker diarization\n");
-    return -1;
+    goto failed;
   }
 
   if (SherpaOnnxOfflineSpeakerDiarizationGetSampleRate(sd) !=
@@ -103,7 +107,7 @@ int main() {
     goto failed;
   }
 
-  const SherpaOnnxOfflineSpeakerDiarizationResult *result =
+  result =
       SherpaOnnxOfflineSpeakerDiarizationProcessWithCallback(
           sd, wave->samples, wave->num_samples, ProgressCallback, NULL);
   if (!result) {
@@ -111,17 +115,19 @@ int main() {
     goto failed;
   }
 
-  int32_t num_segments =
+  num_segments =
       SherpaOnnxOfflineSpeakerDiarizationResultGetNumSegments(result);
 
-  const SherpaOnnxOfflineSpeakerDiarizationSegment *segments =
+  segments =
       SherpaOnnxOfflineSpeakerDiarizationResultSortByStartTime(result);
 
+  if (num_segments > 0 && !segments) goto failed;
   for (int32_t i = 0; i != num_segments; ++i) {
     fprintf(stderr, "%.3f -- %.3f speaker_%02d\n", segments[i].start,
             segments[i].end, segments[i].speaker);
   }
 
+  status = 0;
 failed:
 
   SherpaOnnxOfflineSpeakerDiarizationDestroySegment(segments);
@@ -129,5 +135,5 @@ failed:
   SherpaOnnxDestroyOfflineSpeakerDiarization(sd);
   SherpaOnnxFreeWave(wave);
 
-  return 0;
+  return status;
 }

@@ -89,6 +89,23 @@ class SpeakerEmbeddingExtractorGeneralImplTpl
     }
   }
 
+  // 先验证 ORT 输出类型和完整形状，再按行索引或复制。
+  int32_t CheckOutput(const Ort::Value &output, size_t rows) const {
+    if (!output || !output.IsTensor()) {
+      throw std::runtime_error("Expected a speaker embedding tensor");
+    }
+    const auto info = output.GetTensorTypeAndShapeInfo();
+    const auto shape = info.GetShape();
+    const int32_t dim = Dim();
+    if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+        dim <= 0 || shape.size() != 2 ||
+        shape[0] != static_cast<int64_t>(rows) || shape[1] != dim) {
+      throw std::runtime_error(
+          "Expected float speaker embeddings with shape [batch, output_dim]");
+    }
+    return dim;
+  }
+
   template <bool EnableProfiling>
   std::vector<float> ComputeImpl(
       OnlineStream *s,
@@ -154,9 +171,7 @@ class SpeakerEmbeddingExtractorGeneralImplTpl
         [&]() { return model_.Compute(std::move(x)); });
     std::vector<float> ans = RunProfiled<EnableProfiling>(
         EnableProfiling ? &profiling->output_copy_seconds : nullptr, [&]() {
-          std::vector<int64_t> embedding_shape =
-              embedding.GetTensorTypeAndShapeInfo().GetShape();
-          std::vector<float> output(embedding_shape[1]);
+          std::vector<float> output(CheckOutput(embedding, 1));
           std::copy(embedding.GetTensorData<float>(),
                     embedding.GetTensorData<float>() + output.size(),
                     output.begin());
@@ -256,15 +271,7 @@ class SpeakerEmbeddingExtractorGeneralImplTpl
     return RunProfiled<EnableProfiling>(
         EnableProfiling ? &batch_profiling->output_copy_seconds : nullptr,
         [&]() {
-          std::vector<int64_t> shape =
-              embedding.GetTensorTypeAndShapeInfo().GetShape();
-          if (shape.size() != 2 ||
-              shape[0] != static_cast<int64_t>(streams.size()) ||
-              shape[1] <= 0) {
-            throw std::runtime_error(
-                "Unexpected speaker embedding batch output shape");
-          }
-          int32_t dim = static_cast<int32_t>(shape[1]);
+          const int32_t dim = CheckOutput(embedding, streams.size());
           const float *data = embedding.GetTensorData<float>();
           std::vector<std::vector<float>> ans(streams.size());
           for (size_t i = 0; i != streams.size(); ++i) {

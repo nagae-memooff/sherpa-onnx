@@ -153,6 +153,15 @@ int32_t main() {
 
       const SherpaOnnxOfflineRecognizerResult *result =
           SherpaOnnxGetOfflineStreamResult(stream);
+      if (!result) {
+        fprintf(stderr, "Offline decoding failed\n");
+        SherpaOnnxDestroyOfflineStream(stream);
+        SherpaOnnxDestroySpeechSegment(segment);
+        SherpaOnnxDestroyOfflineRecognizer(recognizer);
+        SherpaOnnxDestroyVoiceActivityDetector(vad);
+        SherpaOnnxFreeWave(wave);
+        return -1;
+      }
 
       double start = segment->start / 16000.0;
       double duration = segment->n / 16000.0;

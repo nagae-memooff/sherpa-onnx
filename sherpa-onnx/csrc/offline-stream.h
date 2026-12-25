@@ -145,6 +145,8 @@ class OfflineStream {
                        float default_value = 0.0f) const;
 
  private:
+  friend class OfflineRecognizer;
+  bool SkipEmptyInput() const;
   class Impl;
   std::unique_ptr<Impl> impl_;
 };

@@ -4,6 +4,7 @@
 
 #include "sherpa-onnx/csrc/offline-speaker-diarization.h"
 
+#include <memory>
 #include <vector>
 
 #include "sherpa-onnx/csrc/macros.h"
@@ -92,7 +93,7 @@ static OfflineSpeakerDiarizationConfig GetOfflineSpeakerDiarizationConfig(
 SHERPA_ONNX_EXTERN_C
 JNIEXPORT jlong JNICALL
 Java_com_k2fsa_sherpa_onnx_OfflineSpeakerDiarization_newFromAsset(
-    JNIEnv *env, jobject /*obj*/, jobject asset_manager, jobject _config) {
+    JNIEnv *env, jobject /*obj*/, jobject asset_manager, jobject _config) try {
 #if __ANDROID_API__ >= 9
   AAssetManager *mgr = AAssetManager_fromJava(env, asset_manager);
   if (!mgr) {
@@ -119,12 +120,17 @@ Java_com_k2fsa_sherpa_onnx_OfflineSpeakerDiarization_newFromAsset(
       config);
 
   return (jlong)sd;
+} catch (const std::exception &e) {
+  RethrowCxxExceptionAsJava(env, e, "Failed to create OfflineSpeakerDiarization");
+  return 0;
+} catch (...) {
+  return 0;
 }
 
 SHERPA_ONNX_EXTERN_C
 JNIEXPORT jlong JNICALL
 Java_com_k2fsa_sherpa_onnx_OfflineSpeakerDiarization_newFromFile(
-    JNIEnv *env, jobject /*obj*/, jobject _config) {
+    JNIEnv *env, jobject /*obj*/, jobject _config) try {
   bool ok = false;
   auto config =
       sherpa_onnx::GetOfflineSpeakerDiarizationConfig(env, _config, &ok);
@@ -144,6 +150,11 @@ Java_com_k2fsa_sherpa_onnx_OfflineSpeakerDiarization_newFromFile(
   auto sd = new sherpa_onnx::OfflineSpeakerDiarization(config);
 
   return (jlong)sd;
+} catch (const std::exception &e) {
+  RethrowCxxExceptionAsJava(env, e, "Failed to create OfflineSpeakerDiarization");
+  return 0;
+} catch (...) {
+  return 0;
 }
 
 SHERPA_ONNX_EXTERN_C
@@ -211,22 +222,37 @@ static jobjectArray ProcessImpl(
 SHERPA_ONNX_EXTERN_C
 JNIEXPORT jobjectArray JNICALL
 Java_com_k2fsa_sherpa_onnx_OfflineSpeakerDiarization_process(
-    JNIEnv *env, jobject /*obj*/, jlong ptr, jfloatArray samples) {
+    JNIEnv *env, jobject /*obj*/, jlong ptr, jfloatArray samples) try {
   auto sd = reinterpret_cast<sherpa_onnx::OfflineSpeakerDiarization *>(ptr);
 
+  if (!sd || !samples) return nullptr;
   jfloat *p = env->GetFloatArrayElements(samples, nullptr);
+  if (!p) return nullptr;
+  auto release = [env, samples](jfloat *data) {
+    env->ReleaseFloatArrayElements(samples, data, JNI_ABORT);
+  };
+  std::unique_ptr<jfloat, decltype(release)> guard(p, release);
   jsize n = env->GetArrayLength(samples);
   auto segments = sd->Process(p, n).SortByStartTime();
-  env->ReleaseFloatArrayElements(samples, p, JNI_ABORT);
+  guard.reset();
 
   return ProcessImpl(env, segments);
+} catch (const std::exception &e) {
+  RethrowCxxExceptionAsJava(env, e, "Failed to process OfflineSpeakerDiarization");
+  return nullptr;
+} catch (...) {
+  return nullptr;
 }
 
 SHERPA_ONNX_EXTERN_C
 JNIEXPORT jobjectArray JNICALL
 Java_com_k2fsa_sherpa_onnx_OfflineSpeakerDiarization_processWithCallback(
     JNIEnv *env, jobject /*obj*/, jlong ptr, jfloatArray samples,
-    jobject callback, jlong arg) {
+    jobject callback, jlong arg) try {
+  if (!callback) {
+    return Java_com_k2fsa_sherpa_onnx_OfflineSpeakerDiarization_process(
+        env, nullptr, ptr, samples);
+  }
   std::function<int32_t(int32_t, int32_t, void *)> callback_wrapper =
       [env, callback](int32_t num_processed_chunks, int32_t num_total_chunks,
                       void *data) -> int {
@@ -256,14 +282,25 @@ Java_com_k2fsa_sherpa_onnx_OfflineSpeakerDiarization_processWithCallback(
 
   auto sd = reinterpret_cast<sherpa_onnx::OfflineSpeakerDiarization *>(ptr);
 
+  if (!sd || !samples) return nullptr;
   jfloat *p = env->GetFloatArrayElements(samples, nullptr);
+  if (!p) return nullptr;
+  auto release = [env, samples](jfloat *data) {
+    env->ReleaseFloatArrayElements(samples, data, JNI_ABORT);
+  };
+  std::unique_ptr<jfloat, decltype(release)> guard(p, release);
   jsize n = env->GetArrayLength(samples);
   auto segments =
       sd->Process(p, n, callback_wrapper, reinterpret_cast<void *>(arg))
           .SortByStartTime();
-  env->ReleaseFloatArrayElements(samples, p, JNI_ABORT);
+  guard.reset();
 
   return ProcessImpl(env, segments);
+} catch (const std::exception &e) {
+  RethrowCxxExceptionAsJava(env, e, "Failed to process OfflineSpeakerDiarization");
+  return nullptr;
+} catch (...) {
+  return nullptr;
 }
 
 SHERPA_ONNX_EXTERN_C

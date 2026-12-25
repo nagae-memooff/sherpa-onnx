@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -457,7 +458,10 @@ void OfflineRecognizer::Decode(const OfflineStream *ss, int32_t n) const {
 
 OfflineRecognizerResult OfflineRecognizer::GetResult(
     const OfflineStream *s) const {
-  auto r = SherpaOnnxGetOfflineStreamResult(s->Get());
+  auto r = SherpaOnnxGetOfflineStreamResult(s ? s->Get() : nullptr);
+  if (!r) {
+    throw std::runtime_error("Failed to get offline recognition result");
+  }
 
   OfflineRecognizerResult ans;
   if (r) {

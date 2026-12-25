@@ -178,6 +178,32 @@ std::unique_ptr<OfflineStream> OfflineRecognizer::CreateStream() const {
 }
 
 void OfflineRecognizer::DecodeStreams(OfflineStream **ss, int32_t n) const {
+  if (n <= 0 || !ss) return;
+  for (int32_t i = 0; i < n; ++i) {
+    if (!ss[i]) return;
+  }
+
+  // Some decoders normalize or pad features without handling zero rows.
+  // Keep the common path allocation-free and preserve stream order.
+  bool filtered = false;
+  std::vector<OfflineStream *> ready;
+  for (int32_t i = 0; i < n; ++i) {
+    if (ss[i]->SkipEmptyInput()) {
+      if (!filtered) {
+        filtered = true;
+        ready.reserve(n);
+        ready.insert(ready.end(), ss, ss + i);
+      }
+      ss[i]->SetResult({});
+    } else if (filtered) {
+      ready.push_back(ss[i]);
+    }
+  }
+  if (filtered) {
+    if (ready.empty()) return;
+    ss = ready.data();
+    n = static_cast<int32_t>(ready.size());
+  }
   impl_->DecodeStreams(ss, n);
 
   for (int32_t i = 0; i < n; ++i) {

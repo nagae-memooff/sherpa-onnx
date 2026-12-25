@@ -4,6 +4,7 @@
 
 #include "sherpa-onnx/csrc/offline-speaker-diarization.h"
 
+#include <stdexcept>
 #include <string>
 #include <utility>
 
@@ -125,12 +126,20 @@ std::string OfflineSpeakerDiarizationConfig::ToString() const {
 
 OfflineSpeakerDiarization::OfflineSpeakerDiarization(
     const OfflineSpeakerDiarizationConfig &config)
-    : impl_(OfflineSpeakerDiarizationImpl::Create(config)) {}
+    : impl_(OfflineSpeakerDiarizationImpl::Create(config)) {
+  if (!impl_) {
+    throw std::runtime_error("Failed to create OfflineSpeakerDiarization");
+  }
+}
 
 template <typename Manager>
 OfflineSpeakerDiarization::OfflineSpeakerDiarization(
     Manager *mgr, const OfflineSpeakerDiarizationConfig &config)
-    : impl_(OfflineSpeakerDiarizationImpl::Create(mgr, config)) {}
+    : impl_(OfflineSpeakerDiarizationImpl::Create(mgr, config)) {
+  if (!impl_) {
+    throw std::runtime_error("Failed to create OfflineSpeakerDiarization");
+  }
+}
 
 OfflineSpeakerDiarization::~OfflineSpeakerDiarization() = default;
 

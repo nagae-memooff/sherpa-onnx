@@ -186,6 +186,8 @@ class OfflineTransducerModel::Impl {
   }
 
   Ort::Value RunJoiner(Ort::Value encoder_out, Ort::Value decoder_out) {
+    const auto input_shape =
+        encoder_out.GetTensorTypeAndShapeInfo().GetShape();
     std::array<Ort::Value, 2> joiner_input = {std::move(encoder_out),
                                               std::move(decoder_out)};
     auto logit = joiner_sess_->Run({}, joiner_input_names_ptr_.data(),
@@ -196,7 +198,8 @@ class OfflineTransducerModel::Impl {
     const auto info = logit[0].GetTensorTypeAndShapeInfo();
     const auto shape = info.GetShape();
     if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
-        shape.size() != 2 || shape[1] != vocab_size_) {
+        shape.size() != 2 || input_shape.empty() ||
+        shape[0] != input_shape[0] || shape[1] != vocab_size_) {
       throw std::runtime_error("Offline transducer joiner output does not match decoder vocabulary");
     }
     return std::move(logit[0]);
@@ -346,6 +349,29 @@ class OfflineTransducerModel::Impl {
     }
 
     ValidateModelIO(*joiner_sess_, 2, 1, "joiner");
+    // #4378 (Siddartha Reddy): check the logits against decoder metadata.
+    // Keep TypeInfo alive while reading its borrowed tensor description.
+    const auto output = joiner_sess_->GetOutputTypeInfo(0);
+    if (output.GetONNXType() != ONNX_TYPE_TENSOR) {
+      throw std::runtime_error("Expected a tensor for joiner output 0");
+    }
+    const auto info = output.GetTensorTypeAndShapeInfo();
+    const auto shape = info.GetShape();
+    // Older ORT versions cannot distinguish a scalar from unknown rank.
+    // Unknown dimensions are still checked in RunJoiner.
+#if ORT_API_VERSION >= 24
+    const bool known_rank = info.HasShape();
+#else
+    const bool known_rank = !shape.empty();
+#endif
+    if (info.GetElementType() != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT ||
+        (known_rank && (shape.size() != 2 ||
+                        (shape[1] >= 0 && shape[1] != vocab_size_)))) {
+      throw std::runtime_error(
+          "Expected float joiner output 0 with shape [N, vocab_size=" +
+          std::to_string(vocab_size_) + "]");
+    }
+
     GetInputNames(joiner_sess_.get(), &joiner_input_names_,
                   &joiner_input_names_ptr_);
 

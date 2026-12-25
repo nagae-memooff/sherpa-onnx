@@ -288,7 +288,7 @@ class OfflineSpeakerDiarizationPyannoteImpl
 
     // The embedding model may output NaN. valid_indexes contains indexes
     // in chunk_speaker_samples_list_pair.second that don't lead to
-    // NaN embeddings.
+    // NaN embeddings and have enough real samples after clipping.
     std::vector<int32_t> valid_indexes;
     valid_indexes.reserve(chunk_speaker_samples_list_pair.second.size());
 
@@ -673,6 +673,11 @@ class OfflineSpeakerDiarizationPyannoteImpl
     int32_t powerset_max_classes = meta_data.powerset_max_classes;
     int32_t num_speakers = meta_data.num_speakers;
 
+    if (powerset_max_classes > 2) {
+      throw std::runtime_error("Unsupported powerset_max_classes: " +
+                               std::to_string(powerset_max_classes));
+    }
+
     powerset_mapping_ = Matrix2DInt32(num_classes, num_speakers);
     powerset_mapping_.setZero();
 
@@ -689,15 +694,6 @@ class OfflineSpeakerDiarizationPyannoteImpl
             powerset_mapping_(k, m) = 1;
           }
         }
-      } else {
-#if __OHOS__
-        SHERPA_ONNX_LOGE(
-            "powerset_max_classes = %{public}d is currently not supported!", i);
-#else
-        SHERPA_ONNX_LOGE(
-            "powerset_max_classes = %d is currently not supported!", i);
-#endif
-        SHERPA_ONNX_EXIT(-1);
       }
     }
   }
@@ -996,6 +992,29 @@ class OfflineSpeakerDiarizationPyannoteImpl
     return ans;
   }
 
+  // As in #4289, padding alone can pass the segmentation frame filter.
+  // On a fresh, finished stream both supported extractors require at least
+  // one frame. Don't mask other failures as short segments.
+  bool ReadyForEmbedding(OnlineStream *stream) const {
+    if (embedding_extractor_->IsReady(stream)) {
+      return true;
+    }
+    if (stream->NumFramesReady() != 0 || stream->GetNumProcessedFrames() != 0) {
+      throw std::runtime_error("Unexpected speaker embedding stream state");
+    }
+    if (config_.embedding.debug || config_.segmentation.debug) {
+      SHERPA_ONNX_LOGE("Skipping speaker embedding: too few samples");
+    }
+    return false;
+  }
+
+  // An empty vector is reserved for a skipped job, never a backend output.
+  void CheckEmbeddingSize(const std::vector<float> &embedding) const {
+    if (embedding.size() != static_cast<size_t>(embedding_extractor_->Dim())) {
+      throw std::runtime_error("Unexpected speaker embedding dimension");
+    }
+  }
+
   /**
    * @param sample_indexes[i] contains the sample segment start and end indexes
    *                          for the i-th (chunk, speaker) pair
@@ -1013,7 +1032,18 @@ class OfflineSpeakerDiarizationPyannoteImpl
       EmbeddingProfilingInfo *profiling) const {
     const auto &meta_data = segmentation_meta_data_;
     int32_t sample_rate = meta_data.sample_rate;
-    Matrix2D ans(sample_indexes.size(), embedding_extractor_->Dim());
+    int32_t dim = embedding_extractor_->Dim();
+    if (dim <= 0 || n < 0 || (!audio && n > 0)) {
+      throw std::runtime_error("Invalid speaker embedding dimension or input");
+    }
+    for (const auto &ranges : sample_indexes) {
+      for (const auto &range : ranges) {
+        if (range.first < 0 || range.second < range.first) {
+          throw std::runtime_error("Invalid speaker embedding sample range");
+        }
+      }
+    }
+    Matrix2D ans(sample_indexes.size(), dim);
 
     auto IsNaNWrapper = [](float f) -> bool { return std::isnan(f); };
 
@@ -1160,7 +1190,8 @@ class OfflineSpeakerDiarizationPyannoteImpl
             int32_t cur_row_index = 0;
             for (int32_t i = 0; i != num_jobs; ++i) {
               const auto &embedding = embeddings[i];
-              if (std::none_of(embedding.begin(), embedding.end(),
+              if (!embedding.empty() &&
+                  std::none_of(embedding.begin(), embedding.end(),
                                IsNaNWrapper)) {
                 std::copy(embedding.begin(), embedding.end(),
                           &ans(cur_row_index, 0));
@@ -1170,8 +1201,7 @@ class OfflineSpeakerDiarizationPyannoteImpl
             }
 
             if (cur_row_index != ans.rows()) {
-              auto seq = Eigen::seqN(0, cur_row_index);
-              ans = ans(seq, Eigen::placeholders::all);
+              ans.conservativeResize(cur_row_index, ans.cols());
             }
             return 0;
           });
@@ -1185,7 +1215,8 @@ class OfflineSpeakerDiarizationPyannoteImpl
           audio, n, v, sample_rate,
           EnableProfiling ? &profiling->job_profiles[k] : nullptr);
 
-      if (std::none_of(embedding.begin(), embedding.end(), IsNaNWrapper)) {
+      if (!embedding.empty() &&
+          std::none_of(embedding.begin(), embedding.end(), IsNaNWrapper)) {
         // a valid embedding
         RunProfiled<EnableProfiling>(
             EnableProfiling ? &profiling->result_copy_seconds : nullptr,
@@ -1394,7 +1425,8 @@ class OfflineSpeakerDiarizationPyannoteImpl
           int32_t cur_row_index = 0;
           for (int32_t i = 0; i != num_jobs; ++i) {
             const auto &embedding = embeddings[i];
-            if (std::none_of(embedding.begin(), embedding.end(),
+            if (!embedding.empty() &&
+                std::none_of(embedding.begin(), embedding.end(),
                              [](float f) { return std::isnan(f); })) {
               std::copy(embedding.begin(), embedding.end(),
                         &ans(cur_row_index, 0));
@@ -1403,8 +1435,7 @@ class OfflineSpeakerDiarizationPyannoteImpl
             }
           }
           if (cur_row_index != ans.rows()) {
-            auto seq = Eigen::seqN(0, cur_row_index);
-            ans = ans(seq, Eigen::placeholders::all);
+            ans.conservativeResize(cur_row_index, ans.cols());
           }
           return 0;
         });
@@ -1429,7 +1460,10 @@ class OfflineSpeakerDiarizationPyannoteImpl
     std::vector<OnlineStream *> stream_ptrs;
     streams.reserve(jobs.size());
     stream_ptrs.reserve(jobs.size());
-    for (int32_t job : jobs) {
+    std::vector<size_t> ready_slots;
+    ready_slots.reserve(jobs.size());
+    for (size_t slot = 0; slot != jobs.size(); ++slot) {
+      int32_t job = jobs[slot];
       auto *p = EnableProfiling ? &(*job_profiling)[job] : nullptr;
       auto stream = RunProfiled<EnableProfiling>(
           EnableProfiling ? &p->create_stream_seconds : nullptr,
@@ -1457,28 +1491,44 @@ class OfflineSpeakerDiarizationPyannoteImpl
           });
       bool ready = RunProfiled<EnableProfiling>(
           EnableProfiling ? &p->ready_check_seconds : nullptr,
-          [&]() { return embedding_extractor_->IsReady(stream.get()); });
+          [&]() { return ReadyForEmbedding(stream.get()); });
       if (!ready) {
-        throw std::runtime_error(
-            "Speaker embedding segment is unexpectedly too short");
+        if constexpr (EnableProfiling) {
+          p->total_seconds = p->create_stream_seconds + p->accept_waveform_seconds +
+                             p->input_finished_seconds + p->ready_check_seconds;
+        }
+        continue;
       }
+      ready_slots.push_back(slot);
       stream_ptrs.push_back(stream.get());
       streams.push_back(std::move(stream));
     }
 
     std::vector<std::vector<float>> ans;
+    if (stream_ptrs.empty()) {
+      if constexpr (EnableProfiling) {
+        batch_profiling->total_seconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                          batch_start)
+                .count();
+      }
+      return std::vector<std::vector<float>>(jobs.size());
+    }
     if constexpr (EnableProfiling) {
       std::vector<SpeakerEmbeddingExtractorProfilingInfo> stream_profiles;
       ans = embedding_extractor_->ComputeBatchWithProfiling(
           stream_ptrs, &stream_profiles, &batch_profiling->extractor);
+      if (stream_profiles.size() != ready_slots.size()) {
+        throw std::runtime_error("Unexpected speaker embedding profile count");
+      }
       double shared_batch_seconds =
           (batch_profiling->extractor.prepare_tensor_seconds +
            batch_profiling->extractor.inference_seconds +
            batch_profiling->extractor.output_copy_seconds) /
-          jobs.size();
-      for (size_t i = 0; i != jobs.size(); ++i) {
-        (*job_profiling)[jobs[i]].extractor = stream_profiles[i];
-        auto &p = (*job_profiling)[jobs[i]];
+          ready_slots.size();
+      for (size_t i = 0; i != ready_slots.size(); ++i) {
+        auto &p = (*job_profiling)[jobs[ready_slots[i]]];
+        p.extractor = stream_profiles[i];
         p.total_seconds =
             p.create_stream_seconds + p.accept_waveform_seconds +
             p.input_finished_seconds + p.ready_check_seconds +
@@ -1493,9 +1543,19 @@ class OfflineSpeakerDiarizationPyannoteImpl
       ans = embedding_extractor_->ComputeBatch(stream_ptrs);
     }
 
-    if (ans.size() != jobs.size()) {
+    if (ans.size() != ready_slots.size()) {
       throw std::runtime_error(
           "Speaker embedding batch output size does not match input");
+    }
+    for (const auto &row : ans) {
+      CheckEmbeddingSize(row);
+    }
+    if (ans.size() != jobs.size()) {
+      std::vector<std::vector<float>> expanded(jobs.size());
+      for (size_t i = 0; i != ready_slots.size(); ++i) {
+        expanded[ready_slots[i]] = std::move(ans[i]);
+      }
+      return expanded;
     }
     return ans;
   }
@@ -1538,10 +1598,16 @@ class OfflineSpeakerDiarizationPyannoteImpl
         });
     bool is_ready = RunProfiled<EnableProfiling>(
         EnableProfiling ? &profiling->ready_check_seconds : nullptr,
-        [&]() { return embedding_extractor_->IsReady(stream.get()); });
+        [&]() { return ReadyForEmbedding(stream.get()); });
     if (!is_ready) {
-      throw std::runtime_error(
-          "Speaker embedding segment is unexpectedly too short");
+      if constexpr (EnableProfiling) {
+        profiling->accepted_samples = accepted_samples;
+        profiling->total_seconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                          total_start)
+                .count();
+      }
+      return {};
     }
 
     std::vector<float> ans;
@@ -1556,6 +1622,7 @@ class OfflineSpeakerDiarizationPyannoteImpl
     } else {
       ans = embedding_extractor_->Compute(stream.get());
     }
+    CheckEmbeddingSize(ans);
     return ans;
   }
 

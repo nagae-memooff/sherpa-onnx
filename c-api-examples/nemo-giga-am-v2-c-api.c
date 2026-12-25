@@ -79,6 +79,13 @@ int32_t main() {
   SherpaOnnxDecodeOfflineStream(recognizer, stream);
   const SherpaOnnxOfflineRecognizerResult *result =
       SherpaOnnxGetOfflineStreamResult(stream);
+  if (!result) {
+    fprintf(stderr, "Offline decoding failed\n");
+    SherpaOnnxDestroyOfflineStream(stream);
+    SherpaOnnxDestroyOfflineRecognizer(recognizer);
+    SherpaOnnxFreeWave(wave);
+    return -1;
+  }
 
   printf("Recognized text: %s\n", result->text);
 

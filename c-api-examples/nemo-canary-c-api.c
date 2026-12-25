@@ -86,6 +86,13 @@ int32_t main() {
   SherpaOnnxDecodeOfflineStream(recognizer, stream);
   const SherpaOnnxOfflineRecognizerResult *result =
       SherpaOnnxGetOfflineStreamResult(stream);
+  if (!result) {
+    fprintf(stderr, "Offline decoding failed\n");
+    SherpaOnnxDestroyOfflineStream(stream);
+    SherpaOnnxDestroyOfflineRecognizer(recognizer);
+    SherpaOnnxFreeWave(wave);
+    return -1;
+  }
 
   fprintf(stderr, "Decoded text (English): %s\n", result->text);
 
@@ -102,6 +109,13 @@ int32_t main() {
                                   wave->num_samples);
   SherpaOnnxDecodeOfflineStream(recognizer, stream);
   result = SherpaOnnxGetOfflineStreamResult(stream);
+  if (!result) {
+    fprintf(stderr, "Offline decoding failed\n");
+    SherpaOnnxDestroyOfflineStream(stream);
+    SherpaOnnxDestroyOfflineRecognizer(recognizer);
+    SherpaOnnxFreeWave(wave);
+    return -1;
+  }
 
   fprintf(stderr, "Decoded text (German): %s\n", result->text);
 

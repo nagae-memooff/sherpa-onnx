@@ -131,12 +131,14 @@ extern "C" {
 SHERPA_ONNX_API const char *SherpaOnnxGetVersionStr();
 
 /**
- * @brief Return the Git SHA1 used to build the library.
+ * @brief Return the source identity used to build the library.
  *
  * The returned pointer refers to statically allocated memory owned by the
  * library. Do not free it and do not modify it.
  *
- * @return Short Git SHA1 string, for example `"6982b86c"`.
+ * @return Full HEAD for a clean Git build; HEAD plus a dirty content digest
+ *         for a modified tree; or `source-archive-sha256-...` when Git metadata
+ *         is unavailable. This is an opaque cache identity, not always a SHA1.
  */
 SHERPA_ONNX_API const char *SherpaOnnxGetGitSha1();
 
@@ -146,7 +148,8 @@ SHERPA_ONNX_API const char *SherpaOnnxGetGitSha1();
  * The returned pointer refers to statically allocated memory owned by the
  * library. Do not free it and do not modify it.
  *
- * @return Build date string, for example `"Fri Jun 20 11:22:52 2025"`.
+ * @return Commit date in ISO 8601 format, with a dirty suffix when applicable,
+ *         or `"unknown (source archive)"`. It is not the build wall-clock time.
  */
 SHERPA_ONNX_API const char *SherpaOnnxGetGitDate();
 
@@ -1595,12 +1598,14 @@ typedef struct SherpaOnnxOfflineRecognizerResult {
  * SherpaOnnxDecodeMultipleOfflineStreams().
  *
  * @param stream A pointer returned by SherpaOnnxCreateOfflineStream().
- * @return A newly allocated result snapshot. Free it with
- *         SherpaOnnxDestroyOfflineRecognizerResult().
+ * @return A newly allocated result snapshot, or NULL for a NULL stream or
+ *         a backend decode failure. A subsequent successful decode clears
+ *         the failure. Free snapshots with SherpaOnnxDestroyOfflineRecognizerResult().
  *
  * @code
  * const SherpaOnnxOfflineRecognizerResult *r =
  *     SherpaOnnxGetOfflineStreamResult(stream);
+ * if (!r) return;
  * printf("%s\n", r->text);
  * if (r->timestamps) {
  *   printf("First token starts at %.3f seconds\n", r->timestamps[0]);
@@ -1630,11 +1635,13 @@ SHERPA_ONNX_API void SherpaOnnxDestroyOfflineRecognizerResult(
  * @brief Get the offline ASR result as JSON.
  *
  * @param stream A pointer returned by SherpaOnnxCreateOfflineStream().
- * @return A newly allocated JSON string. Free it with
- *         SherpaOnnxDestroyOfflineStreamResultJson().
+ * @return A newly allocated JSON string, or NULL for a NULL stream or
+ *         a backend decode failure. A subsequent successful decode clears
+ *         the failure. Free strings with SherpaOnnxDestroyOfflineStreamResultJson().
  *
  * @code
  * const char *json = SherpaOnnxGetOfflineStreamResultAsJson(stream);
+ * if (!json) return;
  * puts(json);
  * SherpaOnnxDestroyOfflineStreamResultJson(json);
  * @endcode
@@ -3330,7 +3337,7 @@ SHERPA_ONNX_API int32_t SherpaOnnxSpeakerEmbeddingExtractorIsReady(
  * @param p A pointer returned by SherpaOnnxCreateSpeakerEmbeddingExtractor().
  * @param s A pointer returned by
  * SherpaOnnxSpeakerEmbeddingExtractorCreateStream().
- * @return A newly allocated embedding vector.
+ * @return A newly allocated embedding vector, or NULL on failure.
  *
  * @code
  * const SherpaOnnxOnlineStream *stream =
@@ -4183,6 +4190,10 @@ typedef struct SherpaOnnxOfflineSpeakerDiarizationSegment {
 /**
  * @brief Return the number of speakers in a diarization result.
  *
+ * Check the Process result for NULL before querying it. For a NULL result,
+ * counts and IsStopped return 0, durations return -1 and SortByStartTime
+ * returns NULL. These defaults do not indicate successful silence.
+ *
  * @param r A pointer returned by one of the
  *          SherpaOnnxOfflineSpeakerDiarizationProcess*() functions.
  * @return Number of speaker clusters.
@@ -4270,7 +4281,7 @@ typedef int32_t (*SherpaOnnxOfflineSpeakerDiarizationProgressCallbackNoArg)(
  * @param sd A pointer returned by SherpaOnnxCreateOfflineSpeakerDiarization().
  * @param samples Input mono PCM samples normalized to [-1, 1].
  * @param n Number of input samples.
- * @return A newly allocated diarization result. Free it with
+ * @return A newly allocated diarization result, or NULL on failure. Free it with
  *         SherpaOnnxOfflineSpeakerDiarizationDestroyResult().
  */
 SHERPA_ONNX_API const SherpaOnnxOfflineSpeakerDiarizationResult *
@@ -4286,7 +4297,7 @@ SherpaOnnxOfflineSpeakerDiarizationProcess(
  * @param n Number of input samples.
  * @param callback Progress callback.
  * @param arg User pointer forwarded to @p callback.
- * @return A newly allocated diarization result. Free it with
+ * @return A newly allocated diarization result, or NULL on failure. Free it with
  *         SherpaOnnxOfflineSpeakerDiarizationDestroyResult().
  *
  * @code
@@ -4309,8 +4320,8 @@ SherpaOnnxOfflineSpeakerDiarizationProcessWithCallback(
  * @param sd A pointer returned by SherpaOnnxCreateOfflineSpeakerDiarization().
  * @param samples Input mono PCM samples normalized to [-1, 1].
  * @param n Number of input samples.
- * @param callback Progress callback.
- * @return A newly allocated diarization result. Free it with
+ * @param callback Progress callback, or NULL.
+ * @return A newly allocated diarization result, or NULL on failure. Free it with
  *         SherpaOnnxOfflineSpeakerDiarizationDestroyResult().
  */
 SHERPA_ONNX_API const SherpaOnnxOfflineSpeakerDiarizationResult *

@@ -5,7 +5,6 @@
 #include "sherpa-onnx/csrc/offline-stream.h"
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -124,6 +123,7 @@ class OfflineStream::Impl {
   }
 
   void AcceptWaveform(int32_t sampling_rate, const float *waveform, int32_t n) {
+    if (n <= 0) return;
     if (config_.normalize_samples) {
       AcceptWaveformImpl(sampling_rate, waveform, n);
     } else {
@@ -205,6 +205,19 @@ class OfflineStream::Impl {
     return mfcc_ ? mfcc_opts_.num_ceps : opts_.mel_opts.num_bins;
   }
 
+  bool SkipEmptyInput() const {
+    // Centered Whisper is Qwen3: retain its own no_input diagnostics.
+    if (whisper_align_to_stft_center_) return false;
+    if (is_moonshine_ || is_omnilingual_asr_) return samples_.empty();
+    return NumFramesReady() <= 0;
+  }
+
+  int32_t NumFramesReady() const {
+    if (fbank_) return fbank_->NumFramesReady();
+    if (mfcc_) return mfcc_->NumFramesReady();
+    return whisper_fbank_->NumFramesReady();
+  }
+
   std::vector<float> GetFrames() const {
     if (is_moonshine_ || is_omnilingual_asr_) {
       return samples_;
@@ -214,10 +227,8 @@ class OfflineStream::Impl {
       return GetCenteredWhisperFrames();
     }
 
-    int32_t n = fbank_  ? fbank_->NumFramesReady()
-                : mfcc_ ? mfcc_->NumFramesReady()
-                        : whisper_fbank_->NumFramesReady();
-    assert(n > 0 && "Please first call AcceptWaveform()");
+    const int32_t n = NumFramesReady();
+    if (n <= 0) return {};
 
     int32_t feature_dim = FeatureDim();
 
@@ -398,6 +409,8 @@ void OfflineStream::AcceptWaveform(int32_t sampling_rate, const float *waveform,
 }
 
 int32_t OfflineStream::FeatureDim() const { return impl_->FeatureDim(); }
+
+bool OfflineStream::SkipEmptyInput() const { return impl_->SkipEmptyInput(); }
 
 std::vector<float> OfflineStream::GetFrames() const {
   return impl_->GetFrames();

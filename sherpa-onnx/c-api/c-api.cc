@@ -312,13 +312,18 @@ void SherpaOnnxDecodeOnlineStream(const SherpaOnnxOnlineRecognizer *recognizer,
 
 void SherpaOnnxDecodeMultipleOnlineStreams(
     const SherpaOnnxOnlineRecognizer *recognizer,
-    const SherpaOnnxOnlineStream **streams, int32_t n) {
-  if (!recognizer || !streams) return;
+    const SherpaOnnxOnlineStream **streams, int32_t n) try {
+  if (n <= 0 || !recognizer || !streams) return;
+  for (int32_t i = 0; i < n; ++i) {
+    if (!streams[i] || !streams[i]->impl) return;
+  }
   std::vector<sherpa_onnx::OnlineStream *> ss(n);
   for (int32_t i = 0; i != n; ++i) {
     ss[i] = streams[i]->impl.get();
   }
   recognizer->impl->DecodeStreams(ss.data(), n);
+} catch (...) {
+  LogCreateException(__func__);
 }
 
 const SherpaOnnxOnlineRecognizerResult *SherpaOnnxGetOnlineStreamResult(
@@ -480,6 +485,9 @@ struct SherpaOnnxOfflineQwen3ASRSharedModel {
 };
 
 struct SherpaOnnxOfflineStream {
+  // Decode is void. Do not expose a stale or apparently successful result
+  // after a backend exception, including a dynamic joiner width mismatch.
+  mutable bool decode_failed = false;
   std::unique_ptr<sherpa_onnx::OfflineStream> impl;
   explicit SherpaOnnxOfflineStream(
       std::unique_ptr<sherpa_onnx::OfflineStream> p)
@@ -877,25 +885,36 @@ int32_t SherpaOnnxOfflineStreamHasOption(const SherpaOnnxOfflineStream *stream,
 
 void SherpaOnnxDecodeOfflineStream(
     const SherpaOnnxOfflineRecognizer *recognizer,
-    const SherpaOnnxOfflineStream *stream) {
+    const SherpaOnnxOfflineStream *stream) try {
   if (!recognizer || !stream) return;
   recognizer->impl->DecodeStream(stream->impl.get());
+  stream->decode_failed = false;
+} catch (...) {
+  stream->decode_failed = true;
+  LogCreateException(__func__);
 }
 
 void SherpaOnnxDecodeMultipleOfflineStreams(
     const SherpaOnnxOfflineRecognizer *recognizer,
-    const SherpaOnnxOfflineStream **streams, int32_t n) {
-  if (!recognizer || !streams) return;
+    const SherpaOnnxOfflineStream **streams, int32_t n) try {
+  if (n <= 0 || !recognizer || !streams) return;
+  for (int32_t i = 0; i < n; ++i) {
+    if (!streams[i] || !streams[i]->impl) return;
+  }
   std::vector<sherpa_onnx::OfflineStream *> ss(n);
   for (int32_t i = 0; i != n; ++i) {
     ss[i] = streams[i]->impl.get();
   }
   recognizer->impl->DecodeStreams(ss.data(), n);
+  for (int32_t i = 0; i < n; ++i) streams[i]->decode_failed = false;
+} catch (...) {
+  for (int32_t i = 0; i < n; ++i) streams[i]->decode_failed = true;
+  LogCreateException(__func__);
 }
 
 const SherpaOnnxOfflineRecognizerResult *SherpaOnnxGetOfflineStreamResult(
     const SherpaOnnxOfflineStream *stream) {
-  if (!stream) return nullptr;
+  if (!stream || stream->decode_failed) return nullptr;
   const sherpa_onnx::OfflineRecognitionResult &result =
       stream->impl->GetResult();
   const auto &text = result.text;
@@ -1060,6 +1079,7 @@ void SherpaOnnxDestroyOfflineRecognizerResult(
 
 const char *SherpaOnnxGetOfflineStreamResultAsJson(
     const SherpaOnnxOfflineStream *stream) {
+  if (!stream || stream->decode_failed) return nullptr;
   const sherpa_onnx::OfflineRecognitionResult &result =
       stream->impl->GetResult();
   std::string json = result.AsJsonString();
@@ -2513,11 +2533,17 @@ int32_t SherpaOnnxSpeakerEmbeddingExtractorIsReady(
 
 const float *SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding(
     const SherpaOnnxSpeakerEmbeddingExtractor *p,
-    const SherpaOnnxOnlineStream *s) {
+    const SherpaOnnxOnlineStream *s) try {
+  if (!p || !p->impl || !s || !s->impl) return nullptr;
   std::vector<float> v = p->impl->Compute(s->impl.get());
+  const int32_t dim = p->impl->Dim();
+  if (dim <= 0 || v.size() != static_cast<size_t>(dim)) return nullptr;
   float *ans = new float[v.size()];
   std::copy(v.begin(), v.end(), ans);
   return ans;
+} catch (...) {
+  LogCreateException(__func__);
+  return nullptr;
 }
 
 void SherpaOnnxSpeakerEmbeddingExtractorDestroyEmbedding(const float *v) {
@@ -3536,28 +3562,28 @@ void SherpaOnnxOfflineSpeakerDiarizationSetConfig(
 
 int32_t SherpaOnnxOfflineSpeakerDiarizationResultGetNumSpeakers(
     const SherpaOnnxOfflineSpeakerDiarizationResult *r) {
-  return r->impl.NumSpeakers();
+  return r ? r->impl.NumSpeakers() : 0;
 }
 
 int32_t SherpaOnnxOfflineSpeakerDiarizationResultGetNumSegments(
     const SherpaOnnxOfflineSpeakerDiarizationResult *r) {
-  return r->impl.NumSegments();
+  return r ? r->impl.NumSegments() : 0;
 }
 
 double SherpaOnnxOfflineSpeakerDiarizationResultGetSegmentationDurationSeconds(
     const SherpaOnnxOfflineSpeakerDiarizationResult *r) {
-  return r->impl.SegmentationDurationSeconds();
+  return r ? r->impl.SegmentationDurationSeconds() : -1.0;
 }
 
 double SherpaOnnxOfflineSpeakerDiarizationResultGetEmbeddingDurationSeconds(
     const SherpaOnnxOfflineSpeakerDiarizationResult *r) {
-  return r->impl.EmbeddingDurationSeconds();
+  return r ? r->impl.EmbeddingDurationSeconds() : -1.0;
 }
 
 const SherpaOnnxOfflineSpeakerDiarizationSegment *
 SherpaOnnxOfflineSpeakerDiarizationResultSortByStartTime(
     const SherpaOnnxOfflineSpeakerDiarizationResult *r) {
-  if (r->impl.NumSegments() == 0) {
+  if (!r || r->impl.NumSegments() == 0) {
     return nullptr;
   }
 
@@ -3589,10 +3615,8 @@ const SherpaOnnxOfflineSpeakerDiarizationResult *
 SherpaOnnxOfflineSpeakerDiarizationProcess(
     const SherpaOnnxOfflineSpeakerDiarization *sd, const float *samples,
     int32_t n) {
-  auto ans = new SherpaOnnxOfflineSpeakerDiarizationResult;
-  ans->impl = sd->impl->Process(samples, n);
-
-  return ans;
+  return SherpaOnnxOfflineSpeakerDiarizationProcessWithCallback(
+      sd, samples, n, nullptr, nullptr);
 }
 
 void SherpaOnnxOfflineSpeakerDiarizationDestroyResult(
@@ -3605,32 +3629,43 @@ const SherpaOnnxOfflineSpeakerDiarizationResult *
 SherpaOnnxOfflineSpeakerDiarizationProcessWithCallback(
     const SherpaOnnxOfflineSpeakerDiarization *sd, const float *samples,
     int32_t n, SherpaOnnxOfflineSpeakerDiarizationProgressCallback callback,
-    void *arg) {
-  auto ans = new SherpaOnnxOfflineSpeakerDiarizationResult;
+    void *arg) try {
+  if (!sd || !sd->impl || !samples || n <= 0) return nullptr;
+  auto ans = std::make_unique<SherpaOnnxOfflineSpeakerDiarizationResult>();
   ans->impl = sd->impl->Process(samples, n, callback, arg);
 
-  return ans;
+  return ans.release();
+} catch (...) {
+  LogCreateException(__func__);
+  return nullptr;
 }
 
 const SherpaOnnxOfflineSpeakerDiarizationResult *
 SherpaOnnxOfflineSpeakerDiarizationProcessWithCallbackNoArg(
     const SherpaOnnxOfflineSpeakerDiarization *sd, const float *samples,
     int32_t n,
-    SherpaOnnxOfflineSpeakerDiarizationProgressCallbackNoArg callback) {
+    SherpaOnnxOfflineSpeakerDiarizationProgressCallbackNoArg callback) try {
+  if (!sd || !sd->impl || !samples || n <= 0) return nullptr;
+  if (!callback) {
+    return SherpaOnnxOfflineSpeakerDiarizationProcess(sd, samples, n);
+  }
   auto wrapper = [callback](int32_t num_processed_chunks,
                             int32_t num_total_chunks, void *) {
     return callback(num_processed_chunks, num_total_chunks);
   };
 
-  auto ans = new SherpaOnnxOfflineSpeakerDiarizationResult;
+  auto ans = std::make_unique<SherpaOnnxOfflineSpeakerDiarizationResult>();
   ans->impl = sd->impl->Process(samples, n, wrapper);
 
-  return ans;
+  return ans.release();
+} catch (...) {
+  LogCreateException(__func__);
+  return nullptr;
 }
 
 int32_t SherpaOnnxOfflineSpeakerDiarizationResultIsStopped(
     const SherpaOnnxOfflineSpeakerDiarizationResult *r) {
-  return r->impl.IsStopped();
+  return r ? r->impl.IsStopped() : 0;
 }
 #else
 

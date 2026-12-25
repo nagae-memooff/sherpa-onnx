@@ -836,6 +836,8 @@ class SHERPA_ONNX_API OfflineRecognizer
   void Decode(const OfflineStream *ss, int32_t n) const;
 
   /** @brief Return the copied recognition result for one stream. */
+  // Throws std::runtime_error for a NULL stream or a failed backend decode.
+  // A successful later Decode() on the stream restores normal results.
   OfflineRecognizerResult GetResult(const OfflineStream *s) const;
 
   /**
@@ -1563,7 +1565,7 @@ class SHERPA_ONNX_API LinearResampler
 
 /** @brief Return the sherpa-onnx version string as a C++ string. */
 SHERPA_ONNX_API std::string GetVersionStr();
-/** @brief Return the build Git SHA1 as a C++ string. */
+/** @brief Return the opaque build source identity; see SherpaOnnxGetGitSha1(). */
 SHERPA_ONNX_API std::string GetGitSha1();
 /** @brief Return the build Git date as a C++ string. */
 SHERPA_ONNX_API std::string GetGitDate();

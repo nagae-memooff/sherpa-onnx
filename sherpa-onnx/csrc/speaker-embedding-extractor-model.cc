@@ -5,6 +5,7 @@
 #include "sherpa-onnx/csrc/speaker-embedding-extractor-model.h"
 
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -57,6 +58,9 @@ class SpeakerEmbeddingExtractorModel::Impl {
     auto outputs =
         sess_->Run({}, input_names_ptr_.data(), inputs.data(), inputs.size(),
                    output_names_ptr_.data(), output_names_ptr_.size());
+    if (outputs.empty()) {
+      throw std::runtime_error("Missing speaker embedding output");
+    }
     return std::move(outputs[0]);
   }
 
