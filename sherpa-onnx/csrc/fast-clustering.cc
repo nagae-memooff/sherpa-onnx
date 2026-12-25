@@ -88,7 +88,7 @@ class FastClustering::Impl {
       for (int32_t lbl : labels) uniq[lbl] += 1;
       if (uniq.size() <= 1) {
         if (silhouettes) {
-          ComputeSilhouettes(distance, labels, num_rows, silhouettes);
+          ComputeSilhouettes(m, labels, num_rows, silhouettes);
         }
         return labels;
       }
@@ -266,7 +266,7 @@ class FastClustering::Impl {
               "[cluster distances] debug enabled but no labels to report\n");
         }
         if (silhouettes) {
-          ComputeSilhouettes(distance, labels, num_rows, silhouettes);
+          ComputeSilhouettes(m, labels, num_rows, silhouettes);
         }
         return labels;
       }
@@ -356,16 +356,16 @@ class FastClustering::Impl {
       }
     }
     if (silhouettes) {
-      ComputeSilhouettes(distance, labels, num_rows, silhouettes);
+      ComputeSilhouettes(m, labels, num_rows, silhouettes);
     }
 
     return labels;
   }
 
  private:
-  // Compute per-point silhouette coefficients using the already computed
-  // cosine-dissimilarity distance matrix.
-  static void ComputeSilhouettes(const std::vector<double> &distance,
+  // hclust_fast 会原地更新距离。用归一化后的特征重新计算每对距离，直接累加。
+  template <typename Matrix>
+  static void ComputeSilhouettes(const Matrix &m,
                                  const std::vector<int32_t> &labels,
                                  int32_t num_rows,
                                  std::vector<float> *silhouettes) {
@@ -383,12 +383,12 @@ class FastClustering::Impl {
     // We only need to calculate pairs row_index < col_index (no need for
     // self-pairs). The distance from point X to Y is the same distance from
     // point Y to X.
-    int32_t distance_matrix_index = 0;
     for (int32_t row_index = 0; row_index != num_rows; ++row_index) {
       size_t row_offset_index = static_cast<size_t>(row_index) * num_clusters;
       for (int32_t col_index = row_index + 1; col_index != num_rows;
-           ++col_index, ++distance_matrix_index) {
-        double pair_distance = distance[distance_matrix_index];
+           ++col_index) {
+        const double similarity = m.row(row_index).dot(m.row(col_index));
+        const double pair_distance = std::max(1.0 - similarity, 0.0);
         int32_t row_point_cluster = labels[row_index];
         int32_t col_point_cluster = labels[col_index];
         size_t col_offset_index = static_cast<size_t>(col_index) * num_clusters;
