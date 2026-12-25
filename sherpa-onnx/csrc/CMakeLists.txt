@@ -367,6 +367,11 @@ endif()
 
 # Always static build
 add_library(sherpa-onnx-core STATIC ${sources})
+add_dependencies(sherpa-onnx-core sherpa-onnx-source-identity)
+# Scope the generated identity to version.cc so a HEAD change need not
+# recompile every core object.
+set_property(SOURCE version.cc APPEND PROPERTY INCLUDE_DIRECTORIES
+  "${PROJECT_BINARY_DIR}/generated")
 
 
 if(WIN32 AND SHERPA_ONNX_LINK_D3D)
@@ -521,6 +526,7 @@ if(SHERPA_ONNX_ENABLE_BINARY)
   add_executable(sherpa-onnx-online-denoiser sherpa-onnx-online-denoiser.cc)
   add_executable(sherpa-onnx-online-punctuation sherpa-onnx-online-punctuation.cc)
   add_executable(sherpa-onnx-version sherpa-onnx-version.cc version.cc)
+  add_dependencies(sherpa-onnx-version sherpa-onnx-source-identity)
   add_executable(sherpa-onnx-vad sherpa-onnx-vad.cc)
 
   add_executable(sherpa-onnx-vad-with-offline-asr sherpa-onnx-vad-with-offline-asr.cc)
@@ -852,6 +858,7 @@ if(SHERPA_ONNX_ENABLE_TESTS)
     cat-test.cc
     circular-buffer-test.cc
     context-graph-test.cc
+    decoder-config-validation-test.cc
     lfr-test.cc
     math-test.cc
     offline-recognizer-canary-impl-test.cc
@@ -893,6 +900,8 @@ if(SHERPA_ONNX_ENABLE_TESTS)
 
   list(APPEND sherpa_onnx_test_srcs
     speaker-embedding-manager-test.cc
+    speaker-embedding-validation-test.cc
+    hotwords-validation-test.cc
   )
 
   function(sherpa_onnx_add_test source)

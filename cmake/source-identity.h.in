@@ -1,0 +1,6 @@
+// Generated in the build directory. Do not commit or copy into the source tree.
+#ifndef SHERPA_ONNX_BUILD_SOURCE_IDENTITY_H_
+#define SHERPA_ONNX_BUILD_SOURCE_IDENTITY_H_
+#define SHERPA_ONNX_BUILD_GIT_SHA1 "@SHERPA_ONNX_GIT_SHA1@"
+#define SHERPA_ONNX_BUILD_GIT_DATE "@SHERPA_ONNX_GIT_DATE@"
+#endif

@@ -5,17 +5,16 @@
 #include "sherpa-onnx/csrc/version.h"
 
 #include "onnxruntime_c_api.h"  // NOLINT
+#include "sherpa-onnx-build-version.h"
 
 namespace sherpa_onnx {
 
 const char *GetGitDate() {
-  static const char *date = "Fri Oct 23 15:50:48 2026";
-  return date;
+  return SHERPA_ONNX_BUILD_GIT_DATE;
 }
 
 const char *GetGitSha1() {
-  static const char *sha1 = "191a3d91";
-  return sha1;
+  return SHERPA_ONNX_BUILD_GIT_SHA1;
 }
 
 const char *GetVersionStr() {

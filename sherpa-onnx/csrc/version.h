@@ -16,6 +16,8 @@ const char *GetVersionStr();
 // Please don't modify the memory pointed by the returned pointer.
 //
 // The memory pointed by the returned pointer is statically allocated.
+// Clean Git builds return the full HEAD. Dirty builds append a content digest;
+// source archives return a diagnostic source-archive-sha256 identity.
 const char *GetGitSha1();
 
 // Please don't free the returned pointer.

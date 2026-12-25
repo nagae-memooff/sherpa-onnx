@@ -8,26 +8,23 @@ message(STATUS "CMAKE_SYSTEM_NAME: ${CMAKE_SYSTEM_NAME}")
 message(STATUS "CMAKE_SYSTEM_VERSION: ${CMAKE_SYSTEM_VERSION}")
 message(STATUS "CMAKE_SYSTEM_PROCESSOR: ${CMAKE_SYSTEM_PROCESSOR}")
 
-find_package(Git QUIET)
-if(Git_FOUND)
-  execute_process(COMMAND
-    "${GIT_EXECUTABLE}" describe --always --abbrev=40
-    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-    OUTPUT_VARIABLE SHERPA_ONNX_GIT_SHA1
-    ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE
-  )
-
-  execute_process(COMMAND
-    "${GIT_EXECUTABLE}" log -1 --format=%ad --date=local
-    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
-    OUTPUT_VARIABLE SHERPA_ONNX_GIT_DATE
-    ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE
-  )
-  message(STATUS "sherpa-onnx git sha1: ${SHERPA_ONNX_GIT_SHA1}")
-  message(STATUS "sherpa-onnx git date: ${SHERPA_ONNX_GIT_DATE}")
-else()
-  message(WARNING "git is not found")
-endif()
+include("${CMAKE_CURRENT_LIST_DIR}/source-identity.cmake")
+set(SHERPA_ONNX_SOURCE_IDENTITY_HEADER
+  "${PROJECT_BINARY_DIR}/generated/sherpa-onnx-build-version.h")
+sherpa_onnx_source_identity("${PROJECT_SOURCE_DIR}" "${PROJECT_BINARY_DIR}"
+  "${SHERPA_ONNX_SOURCE_IDENTITY_HEADER}")
+message(STATUS "sherpa-onnx source identity: ${SHERPA_ONNX_GIT_SHA1}")
+message(STATUS "sherpa-onnx git date: ${SHERPA_ONNX_GIT_DATE}")
+add_custom_target(sherpa-onnx-source-identity
+  COMMAND "${CMAKE_COMMAND}"
+    "-DSHERPA_IDENTITY_SOURCE_DIR:PATH=${PROJECT_SOURCE_DIR}"
+    "-DSHERPA_IDENTITY_BINARY_DIR:PATH=${PROJECT_BINARY_DIR}"
+    "-DSHERPA_IDENTITY_OUTPUT_FILE:FILEPATH=${SHERPA_ONNX_SOURCE_IDENTITY_HEADER}"
+    "-DGIT_EXECUTABLE:FILEPATH=${GIT_EXECUTABLE}"
+    "-DCMAKE_DISABLE_FIND_PACKAGE_Git:BOOL=${CMAKE_DISABLE_FIND_PACKAGE_Git}"
+    -P "${PROJECT_SOURCE_DIR}/cmake/source-identity.cmake"
+  BYPRODUCTS "${SHERPA_ONNX_SOURCE_IDENTITY_HEADER}"
+  VERBATIM)
 
 if(UNIX AND NOT APPLE)
   execute_process(COMMAND

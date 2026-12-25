@@ -53,5 +53,42 @@ if(SHERPA_ONNX_ENABLE_TESTS)
         ${CMAKE_CURRENT_BINARY_DIR}/model-loading-exception-fixtures)
     set_tests_properties(sherpa-onnx-model-loading-exception-test
       PROPERTIES TIMEOUT 180)
+    add_executable(sherpa-onnx-stability-test stability-test.cc)
+    target_link_libraries(sherpa-onnx-stability-test
+      PRIVATE sherpa-onnx-cxx-api)
+    if(UNIX)
+      add_test(NAME sherpa-onnx-source-identity
+        COMMAND ${Python3_EXECUTABLE}
+          ${PROJECT_SOURCE_DIR}/cmake/test_source_identity.py
+          ${CMAKE_COMMAND} ${PROJECT_SOURCE_DIR}/cmake/source-identity.cmake
+          ${CMAKE_CURRENT_BINARY_DIR}/source-identity-fixtures
+          $<TARGET_FILE:sherpa-onnx-stability-test>
+          ${SHERPA_ONNX_SOURCE_IDENTITY_HEADER})
+      set_tests_properties(sherpa-onnx-source-identity PROPERTIES TIMEOUT 120)
+    endif()
+    set(stability_cases embedding decode cxx)
+    if(SHERPA_ONNX_ENABLE_SPEAKER_DIARIZATION)
+      list(APPEND stability_cases diarization)
+      add_executable(sherpa-onnx-diarization-example-test
+        diarization-example-test.c)
+      target_link_libraries(sherpa-onnx-diarization-example-test
+        PRIVATE sherpa-onnx-c-api)
+      add_test(NAME sherpa-onnx-stability-example
+        COMMAND ${Python3_EXECUTABLE}
+          ${CMAKE_CURRENT_SOURCE_DIR}/test_stability_fixtures.py
+          $<TARGET_FILE:sherpa-onnx-diarization-example-test>
+          ${CMAKE_CURRENT_BINARY_DIR}/stability-fixtures/example example)
+      set_tests_properties(sherpa-onnx-stability-example
+        PROPERTIES TIMEOUT 180)
+    endif()
+    foreach(case IN LISTS stability_cases)
+      add_test(NAME sherpa-onnx-stability-${case}
+        COMMAND ${Python3_EXECUTABLE}
+          ${CMAKE_CURRENT_SOURCE_DIR}/test_stability_fixtures.py
+          $<TARGET_FILE:sherpa-onnx-stability-test>
+          ${CMAKE_CURRENT_BINARY_DIR}/stability-fixtures/${case} ${case})
+      set_tests_properties(sherpa-onnx-stability-${case}
+        PROPERTIES TIMEOUT 180)
+    endforeach()
   endif()
 endif()
