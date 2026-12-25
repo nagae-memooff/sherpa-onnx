@@ -106,6 +106,13 @@ bool EncodeHotwords(std::istream &is, const std::string &modeling_unit,
                     const ssentencepiece::Ssentencepiece *bpe_encoder,
                     std::vector<std::vector<int32_t>> *hotwords,
                     std::vector<float> *boost_scores) {
+  auto missing_encoder = [&]() {
+    if (bpe_encoder) return false;
+    hotwords->clear();
+    if (boost_scores) boost_scores->clear();
+    SHERPA_ONNX_LOGE("Missing hotword encoder for %s", modeling_unit.c_str());
+    return true;
+  };
   std::vector<std::string> lines;
   std::string line;
   std::string word;
@@ -149,6 +156,7 @@ bool EncodeHotwords(std::istream &is, const std::string &modeling_unit,
         }
       } else if (modeling_unit == "bpe") {
         std::vector<std::string> bpes;
+        if (missing_encoder()) return false;
         bpe_encoder->Encode(word, &bpes);
         for (const auto &bpe : bpes) {
           oss << " " << bpe;
@@ -166,6 +174,7 @@ bool EncodeHotwords(std::istream &is, const std::string &modeling_unit,
           }
         }
 
+        if (missing_encoder()) return false;
         bpe_encoder->Encode(tokens, &bpes);
         for (const auto &bpe : bpes) {
           oss << " " << bpe;
@@ -182,6 +191,7 @@ bool EncodeHotwords(std::istream &is, const std::string &modeling_unit,
         for (const auto &w : SplitUtf8(word)) {
           if (isalpha(w[0])) {
             std::vector<std::string> bpes;
+            if (missing_encoder()) return false;
             bpe_encoder->Encode(w, &bpes);
             for (const auto &bpe : bpes) {
               oss << " " << bpe;
