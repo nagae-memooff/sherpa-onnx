@@ -4,6 +4,10 @@
 
 #include "sherpa-onnx/csrc/session.h"
 
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
+
 #include <algorithm>
 #include <fstream>
 #include <sstream>
@@ -389,8 +393,25 @@ Ort::SessionOptions GetSessionOptionsImpl(
 #if defined(__APPLE__) && (ORT_API_VERSION >= 15) && \
     !defined(SHERPA_ONNX_DISABLE_COREML)
       uint32_t coreml_flags = 0;
+#if TARGET_OS_OSX
+      OrtStatus *status =
+          OrtSessionOptionsAppendExecutionProvider_CoreML(sess_opts, coreml_flags);
+      if (status) {
+        const auto &api = Ort::GetApi();
+        SHERPA_ONNX_LOGE(
+            "CoreML registration failed: %s. Available providers: %s. "
+            "Fallback to cpu",
+            api.GetErrorMessage(status), os.str().c_str());
+        api.ReleaseStatus(status);
+      }
+#else
       (void)OrtSessionOptionsAppendExecutionProvider_CoreML(sess_opts,
                                                             coreml_flags);
+#endif
+#elif defined(__APPLE__) && TARGET_OS_OSX && defined(SHERPA_ONNX_DISABLE_COREML)
+      SHERPA_ONNX_LOGE(
+          "CoreML disabled at build time (SHERPA_ONNX_DISABLE_COREML). "
+          "Fallback to cpu");
 #else
       SHERPA_ONNX_LOGE(
           "CoreML is for Apple only since onnxruntime>=1.15. Fallback to cpu!");
