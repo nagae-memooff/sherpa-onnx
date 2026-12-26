@@ -5,6 +5,7 @@
 #include "sherpa-onnx/c-api/c-api.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <cstdio>
 #include <exception>
@@ -37,6 +38,7 @@
 #include "sherpa-onnx/csrc/online-speech-denoiser.h"
 #include "sherpa-onnx/csrc/resample.h"
 #include "sherpa-onnx/csrc/run-log.h"
+#include "sherpa-onnx/csrc/session.h"
 #include "sherpa-onnx/csrc/speaker-embedding-extractor.h"
 #include "sherpa-onnx/csrc/speaker-embedding-manager.h"
 #include "sherpa-onnx/csrc/spoken-language-identification.h"
@@ -2457,9 +2459,22 @@ void SherpaOnnxDestroySpokenLanguageIdentificationResult(
   }
 }
 
+int32_t SherpaOnnxSpeakerProviderSupported(const char *provider) try {
+  return provider && sherpa_onnx::SpeakerProviderSupported(provider);
+} catch (...) {
+  // 能力探测失败时跳过本次缓存，实际会话仍走原来的初始化路径。
+  return 0;
+}
+
 struct SherpaOnnxSpeakerEmbeddingExtractor {
+  std::atomic<bool> provider_fallback{false};
   std::unique_ptr<sherpa_onnx::SpeakerEmbeddingExtractor> impl;
 };
+
+int32_t SherpaOnnxSpeakerEmbeddingExtractorHasProviderFallback(
+    const SherpaOnnxSpeakerEmbeddingExtractor *p) {
+  return !p || !p->impl || p->provider_fallback.load();
+}
 
 static sherpa_onnx::SpeakerEmbeddingExtractorConfig
 GetSpeakerEmbeddingExtractorConfig(
@@ -2498,6 +2513,7 @@ SherpaOnnxCreateSpeakerEmbeddingExtractor(
   }
 
   auto p = std::make_unique<SherpaOnnxSpeakerEmbeddingExtractor>();
+  c.provider_fallback = &p->provider_fallback;
 
   p->impl = std::make_unique<sherpa_onnx::SpeakerEmbeddingExtractor>(c);
 
@@ -2519,15 +2535,20 @@ int32_t SherpaOnnxSpeakerEmbeddingExtractorDim(
 }
 
 const SherpaOnnxOnlineStream *SherpaOnnxSpeakerEmbeddingExtractorCreateStream(
-    const SherpaOnnxSpeakerEmbeddingExtractor *p) {
-  SherpaOnnxOnlineStream *stream =
-      new SherpaOnnxOnlineStream(p->impl->CreateStream());
-  return stream;
+    const SherpaOnnxSpeakerEmbeddingExtractor *p) try {
+  if (!p || !p->impl) return nullptr;
+  auto stream = p->impl->CreateStream();
+  if (!stream) return nullptr;
+  return new SherpaOnnxOnlineStream(std::move(stream));
+} catch (...) {
+  LogCreateException(__func__);
+  return nullptr;
 }
 
 int32_t SherpaOnnxSpeakerEmbeddingExtractorIsReady(
     const SherpaOnnxSpeakerEmbeddingExtractor *p,
     const SherpaOnnxOnlineStream *s) {
+  if (!p || !p->impl || !s || !s->impl) return 0;
   return p->impl->IsReady(s->impl.get());
 }
 
@@ -3433,8 +3454,15 @@ void SherpaOnnxOnlineSpeechDenoiserReset(
 #if SHERPA_ONNX_ENABLE_SPEAKER_DIARIZATION == 1
 
 struct SherpaOnnxOfflineSpeakerDiarization {
+  // 状态先构造、后析构。两个阶段都只在回退时置位，延迟构造也属于同一句柄。
+  std::atomic<bool> provider_fallback{false};
   std::unique_ptr<sherpa_onnx::OfflineSpeakerDiarization> impl;
 };
+
+int32_t SherpaOnnxOfflineSpeakerDiarizationHasProviderFallback(
+    const SherpaOnnxOfflineSpeakerDiarization *sd) {
+  return !sd || !sd->impl || sd->provider_fallback.load();
+}
 
 struct SherpaOnnxOfflineSpeakerDiarizationResult {
   sherpa_onnx::OfflineSpeakerDiarizationResult impl;
@@ -3522,6 +3550,8 @@ SherpaOnnxCreateOfflineSpeakerDiarization(
   }
 
   auto sd = std::make_unique<SherpaOnnxOfflineSpeakerDiarization>();
+  sd_config.segmentation.provider_fallback = &sd->provider_fallback;
+  sd_config.embedding.provider_fallback = &sd->provider_fallback;
 
   sd->impl =
       std::make_unique<sherpa_onnx::OfflineSpeakerDiarization>(sd_config);
@@ -3668,6 +3698,11 @@ int32_t SherpaOnnxOfflineSpeakerDiarizationResultIsStopped(
   return r ? r->impl.IsStopped() : 0;
 }
 #else
+
+int32_t SherpaOnnxOfflineSpeakerDiarizationHasProviderFallback(
+    const SherpaOnnxOfflineSpeakerDiarization *) {
+  return 1;
+}
 
 const SherpaOnnxOfflineSpeakerDiarization *
 SherpaOnnxCreateOfflineSpeakerDiarization(
@@ -3935,6 +3970,7 @@ SherpaOnnxCreateSpeakerEmbeddingExtractorOHOS(
   auto c = GetSpeakerEmbeddingExtractorConfig(config);
 
   auto p = std::make_unique<SherpaOnnxSpeakerEmbeddingExtractor>();
+  c.provider_fallback = &p->provider_fallback;
 
   p->impl = std::make_unique<sherpa_onnx::SpeakerEmbeddingExtractor>(mgr, c);
 
@@ -4032,6 +4068,8 @@ SherpaOnnxCreateOfflineSpeakerDiarizationOHOS(
   auto sd_config = GetOfflineSpeakerDiarizationConfig(config);
 
   auto sd = std::make_unique<SherpaOnnxOfflineSpeakerDiarization>();
+  sd_config.segmentation.provider_fallback = &sd->provider_fallback;
+  sd_config.embedding.provider_fallback = &sd->provider_fallback;
 
   sd->impl =
       std::make_unique<sherpa_onnx::OfflineSpeakerDiarization>(mgr, sd_config);

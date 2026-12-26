@@ -4,6 +4,7 @@
 #ifndef SHERPA_ONNX_CSRC_OFFLINE_SPEAKER_SEGMENTATION_MODEL_CONFIG_H_
 #define SHERPA_ONNX_CSRC_OFFLINE_SPEAKER_SEGMENTATION_MODEL_CONFIG_H_
 
+#include <atomic>
 #include <string>
 
 #include "sherpa-onnx/csrc/offline-speaker-segmentation-pyannote-model-config.h"
@@ -18,6 +19,9 @@ struct OfflineSpeakerSegmentationModelConfig {
   bool debug = false;
   std::string provider = "cpu";
   int32_t device = 0;
+
+  // 仅在内部构造时传递。生命周期由持有模型的 C 句柄管理，配置副本不拥有它。
+  std::atomic<bool> *provider_fallback = nullptr;
 
   OfflineSpeakerSegmentationModelConfig() = default;
 

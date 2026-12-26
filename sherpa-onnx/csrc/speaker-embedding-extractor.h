@@ -5,6 +5,7 @@
 #ifndef SHERPA_ONNX_CSRC_SPEAKER_EMBEDDING_EXTRACTOR_H_
 #define SHERPA_ONNX_CSRC_SPEAKER_EMBEDDING_EXTRACTOR_H_
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -20,6 +21,9 @@ struct SpeakerEmbeddingExtractorConfig {
   bool debug = false;
   std::string provider = "cpu";
   int32_t device = 0;
+
+  // 仅在内部构造时传递。生命周期由持有模型的 C 句柄管理，配置副本不拥有它。
+  std::atomic<bool> *provider_fallback = nullptr;
 
   SpeakerEmbeddingExtractorConfig() = default;
   SpeakerEmbeddingExtractorConfig(const std::string &model, int32_t num_threads,

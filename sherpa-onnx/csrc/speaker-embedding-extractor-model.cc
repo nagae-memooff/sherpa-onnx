@@ -33,7 +33,8 @@ class SpeakerEmbeddingExtractorModel::Impl {
   explicit Impl(const SpeakerEmbeddingExtractorConfig &config)
       : config_(config),
         env_(ORT_LOGGING_LEVEL_ERROR),
-        sess_opts_(GetSessionOptions(config)),
+        sess_opts_(GetSpeakerSessionOptions(config.num_threads, config.provider,
+                                            config.provider_fallback)),
         allocator_{} {
     sess_ = std::make_unique<Ort::Session>(
         env_, SHERPA_ONNX_TO_ORT_PATH(config.model), sess_opts_);
@@ -44,7 +45,8 @@ class SpeakerEmbeddingExtractorModel::Impl {
   Impl(Manager *mgr, const SpeakerEmbeddingExtractorConfig &config)
       : config_(config),
         env_(ORT_LOGGING_LEVEL_ERROR),
-        sess_opts_(GetSessionOptions(config)),
+        sess_opts_(GetSpeakerSessionOptions(config.num_threads, config.provider,
+                                            config.provider_fallback)),
         allocator_{} {
     {
       auto buf = ReadFile(mgr, config.model);

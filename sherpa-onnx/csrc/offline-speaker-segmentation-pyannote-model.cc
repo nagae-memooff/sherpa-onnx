@@ -45,8 +45,8 @@ class OfflineSpeakerSegmentationPyannoteModel::Impl {
 #endif
 
     env_ = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_ERROR);
-    sess_opts_ =
-        std::make_unique<Ort::SessionOptions>(GetSessionOptions(config_));
+    sess_opts_ = std::make_unique<Ort::SessionOptions>(GetSpeakerSessionOptions(
+        config_.num_threads, config_.provider, config_.provider_fallback));
     sess_ = std::make_unique<Ort::Session>(
         *env_, SHERPA_ONNX_TO_ORT_PATH(config_.pyannote.model), *sess_opts_);
     Init(nullptr, 0);
@@ -56,8 +56,8 @@ class OfflineSpeakerSegmentationPyannoteModel::Impl {
   Impl(Manager *mgr, const OfflineSpeakerSegmentationModelConfig &config)
       : config_(config), allocator_{} {
     env_ = std::make_unique<Ort::Env>(ORT_LOGGING_LEVEL_ERROR);
-    sess_opts_ =
-        std::make_unique<Ort::SessionOptions>(GetSessionOptions(config_));
+    sess_opts_ = std::make_unique<Ort::SessionOptions>(GetSpeakerSessionOptions(
+        config_.num_threads, config_.provider, config_.provider_fallback));
     auto buf = ReadFile(mgr, config_.pyannote.model);
     Init(buf.data(), buf.size());
   }

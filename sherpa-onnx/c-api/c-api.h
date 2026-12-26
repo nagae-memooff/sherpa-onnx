@@ -3309,8 +3309,7 @@ SHERPA_ONNX_API int32_t SherpaOnnxSpeakerEmbeddingExtractorDim(
  * SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding().
  *
  * @param p A pointer returned by SherpaOnnxCreateSpeakerEmbeddingExtractor().
- * @return A newly allocated online stream. Free it with
- *         SherpaOnnxDestroyOnlineStream().
+ * @return 创建失败返回 NULL。成功时用 SherpaOnnxDestroyOnlineStream() 释放。
  */
 SHERPA_ONNX_API const SherpaOnnxOnlineStream *
 SherpaOnnxSpeakerEmbeddingExtractorCreateStream(
@@ -4122,6 +4121,25 @@ typedef struct SherpaOnnxOfflineSpeakerDiarizationConfig {
 /** @brief Opaque offline speaker diarization handle. */
 typedef struct SherpaOnnxOfflineSpeakerDiarization
     SherpaOnnxOfflineSpeakerDiarization;
+
+// 本 fork 与 Scribe 之间的内部查询。只有匹配的新头与库提供这三个符号。
+// 不改变配置或结果结构。未定义此宏的旧版本不能证明加速请求未回退。
+#define SHERPA_ONNX_HAS_SPEAKER_PROVIDER_STATUS 1
+
+// 接收完整的 provider[:配置路径]。返回 1 仅表示可以尝试注册，
+// 不会加载模型、注册 EP 或验证硬件与节点执行情况。
+SHERPA_ONNX_API int32_t SherpaOnnxSpeakerProviderSupported(
+    const char *provider);
+
+// 以下查询返回 1 表示观察到回退、配置无效或句柄无效。
+// 0 不证明已执行任何节点。仍须分别判断创建、处理、停止与返回结果。
+SHERPA_ONNX_API int32_t SherpaOnnxSpeakerEmbeddingExtractorHasProviderFallback(
+    const SherpaOnnxSpeakerEmbeddingExtractor *p);
+
+// 分离器可能在 Process 中才创建嵌入 session，必须在 Process 返回后查询。
+// 合并两个阶段的回退标志，不能据此判定具体阶段使用了哪种 EP。
+SHERPA_ONNX_API int32_t SherpaOnnxOfflineSpeakerDiarizationHasProviderFallback(
+    const SherpaOnnxOfflineSpeakerDiarization *sd);
 
 /**
  * @brief Create an offline speaker diarization pipeline.

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -49,108 +50,159 @@ static void OrtStatusFailure(OrtStatus *status, const char *s) {
   api.ReleaseStatus(status);
 }
 
-static void ParseConfigFile(
-    const std::string &config_path,
-    std::unordered_map<std::string, std::string> &config) {
-  // The config file should be in the format of key=value per line, e.g.,
-  // GraphOptimizationLevel=0 or GraphOptimizationLevel = 0
-  // LogSeverityLevel=1
-  // ProfilingFilePrefix=profile
-  // For spacemit, the config file can contain the following
-  // SPACEMIT_EP_USE_GLOBAL_INTRA_THREAD=1
-  // ... and so on.
-  // Keys prefixed with "SessionConfig." are forwarded (prefix stripped) to
-  // Ort::SessionOptions::AddConfigEntry, e.g.,
-  // SessionConfig.mlas.disable_kleidiai=1
-  // # is treated as comment. Empty lines are ignored. The legacy key:value
-  // format is still supported for backward compatibility.
-  // additionally, DEBUG=1 can be set to print all configs read from the file.
+enum class ConfigMode { kLegacy, kSpeaker, kProbe };
 
+// 仅影响缓存资格。真正创建会话时仍按原规则处理整数默认值及透传项。
+static bool ValidProviderOption(const std::string &key,
+                                const std::string &value) {
+  if (value.empty()) return false;
+  // ORT 规定透传键最多 1024 字节，值最多 8192 字节。
+  constexpr size_t prefix = sizeof("SessionConfig.") - 1;
+  if (key.compare(0, prefix, "SessionConfig.") == 0) {
+    return key.size() > prefix && key.size() - prefix <= 1024 &&
+           value.size() <= 8192;
+  }
+  if (key == "GraphOptimizationLevel") {
+    int32_t n = ToIntOrDefault(value, -1);
+    return (n >= 0 && n <= 3) || n == 99;
+  }
+  if (key == "LogSeverityLevel") {
+    int32_t n = ToIntOrDefault(value, -1);
+    return n >= 0 && n <= 4;
+  }
+  if (key == "EnableMemPattern" || key == "EnableCpuMemArena" ||
+      key == "DEBUG") {
+    int32_t n = ToIntOrDefault(value, -1);
+    return n == 0 || n == 1;
+  }
+  return true;
+}
+
+static bool SplitProviderAndConfig(
+    const std::string &s, std::string &provider_str,
+    std::unordered_map<std::string, std::string> &config, ConfigMode mode) {
+  // 只按首个冒号拆分。路径中可能含 Windows 盘符。
+  provider_str = Trim(s);
+  config.clear();
+  auto pos = provider_str.find(':');
+  if (pos == std::string::npos) return true;
+
+  std::string config_path = Trim(provider_str.substr(pos + 1));
+  provider_str = Trim(provider_str.substr(0, pos));
+  const bool probe = mode == ConfigMode::kProbe;
+  if (mode != ConfigMode::kLegacy &&
+      (config_path.empty() || !FileExists(config_path))) {
+    if (probe) return false;
+    throw std::runtime_error("Missing or non-regular provider config file");
+  }
+  if (config_path.empty()) {
+    SHERPA_ONNX_LOGE("Provider config path is empty: %s", s.c_str());
+    SHERPA_ONNX_EXIT(-1);
+  }
   auto is = OpenInputFile(config_path);
   if (!is.is_open()) {
+    if (probe) return false;
+    if (mode == ConfigMode::kSpeaker) {
+      throw std::runtime_error("Failed to open provider config file");
+    }
     SHERPA_ONNX_LOGE("Failed to open provider config file: %s",
                      config_path.c_str());
     SHERPA_ONNX_EXIT(-1);
   }
 
+  // 每行 key=value，忽略空行和 # 注释。错误行及 DEBUG 诊断不打印配置正文。
   std::string line;
   int32_t line_num = 0;
+  bool valid = true;
   while (std::getline(is, line)) {
     ++line_num;
+    if (line.find('\0') != std::string::npos) valid = false;
     line = Trim(line);
-    if (line.empty() || line[0] == '#') {
-      continue;
-    }
+    if (line.empty() || line[0] == '#') continue;
 
     auto sep_pos = line.find('=');
-    if (sep_pos == std::string::npos) {
-      SHERPA_ONNX_LOGE("Ignore invalid provider config line %d in %s: %s",
-                       line_num, config_path.c_str(), line.c_str());
-      continue;
-    }
-
     std::string key = Trim(line.substr(0, sep_pos));
-    std::string value = Trim(line.substr(sep_pos + 1));
-
-    if (key.empty()) {
-      SHERPA_ONNX_LOGE("Ignore provider config line %d with empty key in %s",
-                       line_num, config_path.c_str());
+    if (sep_pos == std::string::npos || key.empty()) {
+      if (!probe) {
+        SHERPA_ONNX_LOGE("Ignore invalid provider config line %d in %s",
+                         line_num, config_path.c_str());
+      }
+      valid = false;
       continue;
     }
-
+    std::string value = Trim(line.substr(sep_pos + 1));
+    if (!ValidProviderOption(key, value)) valid = false;
     config[std::move(key)] = std::move(value);
   }
-}
-
-static void SplitProviderAndConfig(
-    const std::string &s, std::string &provider_str,
-    std::unordered_map<std::string, std::string> &config) {
-  // provider string format: provider_name[:config_path], e.g.,
-  // tensorrt:trt_config.config or spacemit:spacemit_config.config or cpu. The
-  // config file is optional. If it is not provided, default config will be
-  // used.
-  provider_str = Trim(s);
-  config.clear();
-
-  auto pos = provider_str.find(':');
-  if (pos == std::string::npos) {
-    return;
-  }
-
-  std::string config_path = Trim(provider_str.substr(pos + 1));
-  provider_str = Trim(provider_str.substr(0, pos));
-
-  if (config_path.empty()) {
-    SHERPA_ONNX_LOGE("Provider config path is empty: %s", s.c_str());
-    SHERPA_ONNX_EXIT(-1);
-  }
-
-  ParseConfigFile(config_path, config);
-
-  if (config.find("DEBUG") != config.end()) {
-    auto config_debug = ToIntOrDefault(config["DEBUG"], 0) == 1;
-    if (config_debug) {
-      SHERPA_ONNX_LOGE("Provider string: %s. Config path: %s",
-                       provider_str.c_str(), config_path.c_str());
-      for (const auto &kv : config) {
-        SHERPA_ONNX_LOGE("Provider config: %s=%s", kv.first.c_str(),
-                         kv.second.c_str());
-      }
+  if (is.bad() || !is.eof()) {
+    if (mode == ConfigMode::kSpeaker) {
+      throw std::runtime_error("Failed to read provider config file");
     }
+    return false;
   }
+  const auto debug = config.find("DEBUG");
+  if (!probe && debug != config.end() && ToIntOrDefault(debug->second, 0) == 1) {
+    SHERPA_ONNX_LOGE("Provider string: %s. Config path: %s. Entries: %d",
+                     provider_str.c_str(), config_path.c_str(),
+                     static_cast<int32_t>(config.size()));
+  }
+  return valid;
 }
 
-Ort::SessionOptions GetSessionOptionsImpl(
+bool SpeakerProviderSupported(const std::string &provider) {
+#if SHERPA_ONNX_ENABLE_ASCEND_NPU
+  // Ascend 走专用工厂，只有未经 Trim 且无配置后缀的名称才会被识别。
+  if (ToLowerAscii(provider) == "ascend") return true;
+#endif
+  std::string name;
+  std::unordered_map<std::string, std::string> config;
+  if (!SplitProviderAndConfig(provider, name, config, ConfigMode::kProbe)) {
+    return false;
+  }
+  name = ToLowerAscii(name);
+  if (name == "cpu") return true;
+#if defined(SHERPA_ONNX_ENABLE_SPACEMIT)
+  // SpacemiT 由独立初始化函数注册，不依赖 ORT 的静态枚举。
+  if (name == "spacemit") return true;
+#endif
+  const char *ep = nullptr;
+  if (name == "cuda") ep = "CUDAExecutionProvider";
+#if ORT_API_VERSION >= 12
+  if (name == "xnnpack") ep = "XnnpackExecutionProvider";
+#endif
+#if defined(_WIN32) && SHERPA_ONNX_ENABLE_DIRECTML == 1
+  if (name == "directml") ep = "DmlExecutionProvider";
+#endif
+#if defined(__APPLE__) && (ORT_API_VERSION >= 15) && \
+    !defined(SHERPA_ONNX_DISABLE_COREML)
+  if (name == "coreml") ep = "CoreMLExecutionProvider";
+#endif
+#if __ANDROID_API__ >= 27
+  if (name == "nnapi") ep = "NnapiExecutionProvider";
+#endif
+#if ORT_API_VERSION >= 17
+  if (name == "openvino") ep = "OpenVINOExecutionProvider";
+#endif
+  // TRT 仅支持在线模型。未知名称也不能复用默认 CPU 的结果。
+  if (!ep) return false;
+  const auto providers = Ort::GetAvailableProviders();
+  return std::find(providers.begin(), providers.end(), ep) != providers.end();
+}
+
+static Ort::SessionOptions ConfigureSessionOptions(
     int32_t num_threads, const std::string &provider_str,
-    const ProviderConfig *provider_config /*= nullptr*/,
-    const SessionOptionsConfig *session_config /*= nullptr*/) {
+    const ProviderConfig *provider_config,
+    const SessionOptionsConfig *session_config,
+    std::atomic<bool> *provider_fallback) {
   std::unordered_map<std::string, std::string> config;
   std::string new_provider_str;
-
-  SplitProviderAndConfig(provider_str, new_provider_str, config);
+  const bool valid = SplitProviderAndConfig(
+      provider_str, new_provider_str, config,
+      provider_fallback ? ConfigMode::kSpeaker : ConfigMode::kLegacy);
 
   Provider p = StringToProvider(new_provider_str);
-
+  // 只有原本就请求 CPU，或相应注册函数成功，才未观察到 provider 回退。
+  bool accepted = false;
   Ort::SessionOptions sess_opts;
   sess_opts.SetIntraOpNumThreads(num_threads);
 
@@ -227,8 +279,7 @@ Ort::SessionOptions GetSessionOptionsImpl(
           0) {
         std::string key = it->first.substr(kSessionConfigPrefixLen);
         if (key.empty()) {
-          SHERPA_ONNX_LOGE("Ignore empty session config key: %s",
-                           it->first.c_str());
+          SHERPA_ONNX_LOGE("Ignore empty session config key");
         } else {
           sess_opts.AddConfigEntry(key.c_str(), it->second.c_str());
         }
@@ -244,12 +295,14 @@ Ort::SessionOptions GetSessionOptionsImpl(
 
   switch (p) {
     case Provider::kCPU:
-      break;  // nothing to do for the CPU provider
+      accepted = ToLowerAscii(new_provider_str) == "cpu";
+      break;
     case Provider::kXnnpack: {
 #if ORT_API_VERSION >= 12
       if (std::find(available_providers.begin(), available_providers.end(),
                     "XnnpackExecutionProvider") != available_providers.end()) {
         sess_opts.AppendExecutionProvider("XNNPACK");
+        accepted = true;
       } else {
         SHERPA_ONNX_LOGE("Available providers: %s. Fallback to cpu!",
                          os.str().c_str());
@@ -263,6 +316,9 @@ Ort::SessionOptions GetSessionOptionsImpl(
     }
     case Provider::kTRT: {
       if (provider_config == nullptr) {
+        if (provider_fallback) {
+          throw std::runtime_error("TensorRT only supports online models");
+        }
         SHERPA_ONNX_LOGE(
             "Tensorrt support for Online models only,"
             "Must be extended for offline and others");
@@ -363,6 +419,7 @@ Ort::SessionOptions GetSessionOptionsImpl(
           }
         }
         sess_opts.AppendExecutionProvider_CUDA(options);
+        accepted = true;
       } else {
         SHERPA_ONNX_LOGE(
             "Please compile with -DSHERPA_ONNX_ENABLE_GPU=ON. Available "
@@ -378,6 +435,7 @@ Ort::SessionOptions GetSessionOptionsImpl(
       int32_t device_id = 0;
       OrtStatus *status =
           OrtSessionOptionsAppendExecutionProvider_DML(sess_opts, device_id);
+      accepted = status == nullptr;
       if (status) {
         const auto &api = Ort::GetApi();
         const char *msg = api.GetErrorMessage(status);
@@ -393,9 +451,9 @@ Ort::SessionOptions GetSessionOptionsImpl(
 #if defined(__APPLE__) && (ORT_API_VERSION >= 15) && \
     !defined(SHERPA_ONNX_DISABLE_COREML)
       uint32_t coreml_flags = 0;
-#if TARGET_OS_OSX
-      OrtStatus *status =
-          OrtSessionOptionsAppendExecutionProvider_CoreML(sess_opts, coreml_flags);
+      OrtStatus *status = OrtSessionOptionsAppendExecutionProvider_CoreML(
+          sess_opts, coreml_flags);
+      accepted = status == nullptr;
       if (status) {
         const auto &api = Ort::GetApi();
         SHERPA_ONNX_LOGE(
@@ -404,10 +462,6 @@ Ort::SessionOptions GetSessionOptionsImpl(
             api.GetErrorMessage(status), os.str().c_str());
         api.ReleaseStatus(status);
       }
-#else
-      (void)OrtSessionOptionsAppendExecutionProvider_CoreML(sess_opts,
-                                                            coreml_flags);
-#endif
 #elif defined(__APPLE__) && TARGET_OS_OSX && defined(SHERPA_ONNX_DISABLE_COREML)
       SHERPA_ONNX_LOGE(
           "CoreML disabled at build time (SHERPA_ONNX_DISABLE_COREML). "
@@ -440,6 +494,7 @@ Ort::SessionOptions GetSessionOptionsImpl(
             msg, os.str().c_str());
         api.ReleaseStatus(status);
       } else {
+        accepted = true;
         SHERPA_ONNX_LOGE("Use nnapi");
       }
 #elif defined(__ANDROID_API__)
@@ -473,12 +528,19 @@ Ort::SessionOptions GetSessionOptionsImpl(
       }
       OrtStatus *sts =
           Ort::SessionOptionsSpaceMITEnvInit(sess_opts, provider_options);
+      accepted = sts == nullptr;
       if (sts) {
         const auto &api = Ort::GetApi();
-        const char *msg = api.GetErrorMessage(sts);
-        SHERPA_ONNX_LOGE(
-            "Failed to enable SpacemiT Execution Provider: %s. Fallback to cpu",
-            msg);
+        if (provider_str.find(':') != std::string::npos) {
+          SHERPA_ONNX_LOGE(
+              "Failed to enable SpacemiT Execution Provider (ORT error %d). "
+              "Fallback to cpu",
+              static_cast<int>(api.GetErrorCode(sts)));
+        } else {
+          SHERPA_ONNX_LOGE(
+              "Failed to enable SpacemiT Execution Provider: %s. Fallback to cpu",
+              api.GetErrorMessage(sts));
+        }
         api.ReleaseStatus(sts);
       }
 #else
@@ -519,12 +581,19 @@ Ort::SessionOptions GetSessionOptionsImpl(
       OrtStatus *status = api.SessionOptionsAppendExecutionProvider_OpenVINO_V2(
           sess_opts, option_keys.data(), option_values.data(),
           option_keys.size());
+      accepted = status == nullptr;
       if (status) {
-        const char *msg = api.GetErrorMessage(status);
-        SHERPA_ONNX_LOGE(
-            "Failed to enable OpenVINO Execution Provider: %s. Available "
-            "providers: %s. Fallback to cpu",
-            msg, os.str().c_str());
+        if (provider_str.find(':') != std::string::npos) {
+          SHERPA_ONNX_LOGE(
+              "Failed to enable OpenVINO Execution Provider (ORT error %d). "
+              "Available providers: %s. Fallback to cpu",
+              static_cast<int>(api.GetErrorCode(status)), os.str().c_str());
+        } else {
+          SHERPA_ONNX_LOGE(
+              "Failed to enable OpenVINO Execution Provider: %s. Available "
+              "providers: %s. Fallback to cpu",
+              api.GetErrorMessage(status), os.str().c_str());
+        }
         api.ReleaseStatus(status);
       } else if (!has_graph_optimization_level) {
         // OpenVINO performs its own graph optimizations and recommends
@@ -544,7 +613,31 @@ Ort::SessionOptions GetSessionOptionsImpl(
       break;
     }
   }
+  if (provider_fallback && (!accepted || !valid)) {
+    provider_fallback->store(true);
+  }
   return sess_opts;
+}
+
+Ort::SessionOptions GetSpeakerSessionOptions(
+    int32_t num_threads, const std::string &provider,
+    std::atomic<bool> *provider_fallback) try {
+  return ConfigureSessionOptions(num_threads, provider, nullptr, nullptr,
+                                 provider_fallback);
+} catch (const Ort::Exception &e) {
+  if (provider.find(':') == std::string::npos) throw;
+  // 透传键值可能出现在 ORT 异常正文中。保留错误码，仍让调用方按失败处理。
+  throw std::runtime_error(
+      "Failed to configure speaker session (ORT error " +
+      std::to_string(static_cast<int>(e.GetOrtErrorCode())) + ")");
+}
+
+Ort::SessionOptions GetSessionOptionsImpl(
+    int32_t num_threads, const std::string &provider_str,
+    const ProviderConfig *provider_config,
+    const SessionOptionsConfig *session_config) {
+  return ConfigureSessionOptions(num_threads, provider_str, provider_config,
+                                 session_config, nullptr);
 }
 
 Ort::SessionOptions GetSessionOptions(const OnlineModelConfig &config) {

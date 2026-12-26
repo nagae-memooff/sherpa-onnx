@@ -119,6 +119,14 @@ def fixtures(root):
         save(root, "join-bad" + str(bad), inputs, [("out", ["N", "V"])], nodes)
     save(root, "join-rows", inputs, [("out", [1, 3])],
          [constant("out", [1, 3], [0, 5, 0])])
+    (root / "speaker-good.conf").write_text(
+        "# comment\nDEBUG=1\nGraphOptimizationLevel = 0\nEnableMemPattern=0\n"
+        "SessionConfig.session.disable_prepacking=1\nFixture=not-for-debug-output\n", encoding="utf-8")
+    (root / "speaker-malformed.conf").write_text(
+        "DEBUG=1\nnot-for-debug-output\n=empty-key\nSessionConfig.=1\n", encoding="utf-8")
+    (root / "speaker-oversized.conf").write_text(
+        "SessionConfig.not-for-debug-output" + "x" * 1024 + "=1\n", encoding="utf-8")
+    (root / "speaker-bad-value.conf").write_text("EnableCpuMemArena=not-an-integer\n", encoding="utf-8")
     (root / "tokens.txt").write_text("<blk> 0\nA 1\nB 2\n", encoding="utf-8")
 
 

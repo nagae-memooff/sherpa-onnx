@@ -4,6 +4,9 @@
 #include "sherpa-onnx/c-api/cxx-api.h"
 
 #include <cstring>
+#include <fstream>
+#include <future>
+#include <sstream>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -48,6 +51,105 @@ void Embedding(const char *model, bool good, bool empty = false) {
     CHECK(SherpaOnnxSpeakerEmbeddingExtractorDim(extractor.get()) == 3);
     CHECK(result.get()[0] == 1 && result.get()[1] == 2 && result.get()[2] == 3);
   }
+}
+
+void EmbeddingProviders() {
+  CHECK(!SherpaOnnxSpeakerProviderSupported(nullptr));
+  for (const char *name : {"", "trt", "not-a-provider", "cpu:", "cpu:.",
+                           "cpu:missing.conf", "cpu:speaker-malformed.conf",
+                           "cpu:speaker-bad-value.conf"}) {
+    CHECK(!SherpaOnnxSpeakerProviderSupported(name));
+  }
+  CHECK(SherpaOnnxSpeakerProviderSupported(" CPU "));
+  CHECK(SherpaOnnxSpeakerProviderSupported(" Cpu : speaker-good.conf "));
+  CHECK(SherpaOnnxSpeakerEmbeddingExtractorHasProviderFallback(nullptr));
+  CHECK(!SherpaOnnxSpeakerEmbeddingExtractorCreateStream(nullptr));
+
+  auto create = [](const char *provider) {
+    SherpaOnnxSpeakerEmbeddingExtractorConfig c{};
+    c.model = "emb-ok.onnx";
+    c.num_threads = 1;
+    c.provider = provider;
+    return Own(SherpaOnnxCreateSpeakerEmbeddingExtractor(&c),
+               SherpaOnnxDestroySpeakerEmbeddingExtractor);
+  };
+  // 这些错误过去能触发 _Exit，应由 C 接口返回 NULL。
+  CHECK(!create("trt"));
+  CHECK(!create("cpu:"));
+  CHECK(!create("cpu:missing.conf"));
+#if !defined(__OHOS__) && !defined(__EMSCRIPTEN__)
+  CHECK(SherpaOnnxSetRunLogFilePath("provider-status.log"));
+#endif
+  CHECK(!SherpaOnnxSpeakerProviderSupported("cpu:speaker-oversized.conf"));
+  CHECK(!create("cpu:speaker-oversized.conf"));
+  auto good = create("Cpu:speaker-good.conf");
+  CHECK(good);
+  CHECK(!SherpaOnnxSpeakerEmbeddingExtractorIsReady(good.get(), nullptr));
+  CHECK(!SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding(good.get(), nullptr));
+  for (const char *name : {"not-a-provider", "cpu:speaker-malformed.conf",
+                           "cpu:speaker-bad-value.conf"}) {
+    auto other = create(name);
+    CHECK(other);
+    CHECK(SherpaOnnxSpeakerEmbeddingExtractorHasProviderFallback(other.get()));
+    CHECK(!SherpaOnnxSpeakerEmbeddingExtractorHasProviderFallback(good.get()));
+  }
+#if !defined(__OHOS__) && !defined(__EMSCRIPTEN__)
+  SherpaOnnxClearRunLogFilePath();
+  std::ifstream stream("provider-status.log");
+  std::ostringstream output;
+  output << stream.rdbuf();
+  CHECK(output.str().find("Ignore invalid provider config line") !=
+        std::string::npos);
+  CHECK(output.str().find("Entries:") != std::string::npos);
+  CHECK(output.str().find("Failed to configure speaker session (ORT error ") !=
+        std::string::npos);
+  CHECK(output.str().find("not-for-debug-output") == std::string::npos);
+#endif
+}
+
+void DiarizationProviders() {
+  CHECK(SherpaOnnxOfflineSpeakerDiarizationHasProviderFallback(nullptr));
+  auto create = [](const char *seg, const char *emb, bool lazy) {
+    SherpaOnnxOfflineSpeakerDiarizationConfig c{};
+    c.segmentation.pyannote.model = "seg-voice.onnx";
+    c.embedding.model = "emb-ok.onnx";
+    c.segmentation.num_threads = c.embedding.num_threads = 1;
+    c.segmentation.provider = seg;
+    c.embedding.provider = emb;
+    c.clustering.threshold = 0.40f;
+    c.embedding_num_workers = 2;
+    c.release_model_resources_after_use = lazy;
+    return Own(SherpaOnnxCreateOfflineSpeakerDiarization(&c),
+               SherpaOnnxDestroyOfflineSpeakerDiarization);
+  };
+  auto run = [](const SherpaOnnxOfflineSpeakerDiarization *sd) {
+    return Own(SherpaOnnxOfflineSpeakerDiarizationProcess(
+                   sd, samples.data(), static_cast<int32_t>(samples.size())),
+               SherpaOnnxOfflineSpeakerDiarizationDestroyResult);
+  };
+  auto fallback = SherpaOnnxOfflineSpeakerDiarizationHasProviderFallback;
+  CHECK(!create("cpu:missing.conf", "cpu", true));
+  auto missing = create("cpu", "cpu:missing.conf", true);
+  CHECK(missing && !run(missing.get()));
+  auto seg = create("invalid-seg", "cpu", true);
+  CHECK(seg && fallback(seg.get()));
+  CHECK(run(seg.get()) && fallback(seg.get()));
+  auto eager = create("cpu", "invalid-emb", false);
+  CHECK(eager && fallback(eager.get()));
+
+  auto late = create("cpu", "invalid-emb", true);
+  auto good = create("cpu", "CPU:speaker-good.conf", true);
+  CHECK(late && !fallback(late.get()));
+  CHECK(good && !fallback(good.get()));
+  // 不同工作线程并行处理两个句柄。只有第一个延迟创建的嵌入 session 回退。
+  auto task = std::async(std::launch::async, run, late.get());
+  auto a = run(good.get());
+  auto b = task.get();
+  CHECK(a && b);
+  CHECK(SherpaOnnxOfflineSpeakerDiarizationResultGetNumSegments(a.get()) == 1);
+  CHECK(SherpaOnnxOfflineSpeakerDiarizationResultGetNumSegments(b.get()) == 1);
+  CHECK(fallback(late.get()));
+  CHECK(!fallback(good.get()));
 }
 
 void NullDiarizationResult() {
@@ -245,6 +347,7 @@ int main(int argc, char **argv) try {
   CHECK(argc == 2);
   const std::string mode = argv[1];
   if (mode == "embedding") {
+    EmbeddingProviders();
     for (const auto *model : {"emb-wide.onnx", "emb-rows.onnx", "emb-rank3.onnx",
                               "emb-type.onnx", "emb-empty.onnx", "emb-rank.onnx",
                               "emb-zero-meta.onnx"}) Embedding(model, false);
@@ -258,6 +361,7 @@ int main(int argc, char **argv) try {
                        SherpaOnnxDestroySpeakerEmbeddingExtractor);
     CHECK(!unknown);
   } else if (mode == "diarization") {
+    DiarizationProviders();
     NullDiarizationResult();
     Diarization(0, "powerset");
     for (int api = 0; api != 4; ++api) {
