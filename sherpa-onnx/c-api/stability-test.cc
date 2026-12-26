@@ -323,6 +323,24 @@ void CxxFailure() {
   config.model_config.transducer.joiner = "join-bad2.onnx";
   auto recognizer = cxx::OfflineRecognizer::Create(config);
   CHECK(recognizer.Get());
+  // C++ 包装与 C 入口一样，分配批数组之前就应检查输入。
+  recognizer.Decode(nullptr);
+  cxx::OfflineStream empty(nullptr);
+  auto online = cxx::OnlineRecognizer::Create({});
+  CHECK(!online.Get());
+  cxx::OnlineStream empty_online(nullptr);
+  online.Decode(nullptr);
+  for (int32_t n : {-1, 0, 1}) {
+    recognizer.Decode(nullptr, n);
+    recognizer.Decode(&empty, n);
+    online.Decode(nullptr, n);
+    online.Decode(&empty_online, n);
+  }
+  cxx::OfflineStream mixed[] = {recognizer.CreateStream(), cxx::OfflineStream(nullptr)};
+  mixed[0].AcceptWaveform(16000, samples.data(), 480);
+  recognizer.Decode(mixed, 2);
+  recognizer.Decode(mixed, 1);
+  CHECK(!recognizer.GetResult(&mixed[0]).text.empty());
   auto a = recognizer.CreateStream(), b = recognizer.CreateStream();
   a.AcceptWaveform(16000, samples.data(), 480);
   b.AcceptWaveform(16000, samples.data(), 480);

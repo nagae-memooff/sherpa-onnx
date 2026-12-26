@@ -162,7 +162,7 @@ bool OnlineRecognizer::IsReady(const OnlineStream *s) const {
 }
 
 void OnlineRecognizer::Decode(const OnlineStream *s) const {
-  SherpaOnnxDecodeOnlineStream(p_, s->Get());
+  SherpaOnnxDecodeOnlineStream(p_, s ? s->Get() : nullptr);
 }
 
 void OnlineRecognizer::Reset(const OnlineStream *s) const {
@@ -174,8 +174,9 @@ bool OnlineRecognizer::IsEndpoint(const OnlineStream *s) const {
 }
 
 void OnlineRecognizer::Decode(const OnlineStream *ss, int32_t n) const {
-  if (n <= 0) {
-    return;
+  if (n <= 0 || !p_ || !ss) return;
+  for (int32_t i = 0; i < n; ++i) {
+    if (!ss[i].Get()) return;
   }
 
   std::vector<const SherpaOnnxOnlineStream *> streams(n);
@@ -440,12 +441,13 @@ OfflineStream OfflineRecognizer::CreateStream(
 }
 
 void OfflineRecognizer::Decode(const OfflineStream *s) const {
-  SherpaOnnxDecodeOfflineStream(p_, s->Get());
+  SherpaOnnxDecodeOfflineStream(p_, s ? s->Get() : nullptr);
 }
 
 void OfflineRecognizer::Decode(const OfflineStream *ss, int32_t n) const {
-  if (n <= 0) {
-    return;
+  if (n <= 0 || !p_ || !ss) return;
+  for (int32_t i = 0; i < n; ++i) {
+    if (!ss[i].Get()) return;
   }
 
   std::vector<const SherpaOnnxOfflineStream *> streams(n);

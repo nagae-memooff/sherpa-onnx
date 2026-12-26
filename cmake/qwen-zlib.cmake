@@ -1,6 +1,5 @@
 # 固定 zlib 算法与版本，静态链接并隐藏符号，不增加 SDK 动态库依赖。
-include(FetchContent)
-FetchContent_Declare(qwen_zlib
+sherpa_onnx_fetchcontent_declare(qwen_zlib
   URL
     https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
     https://zlib.net/fossils/zlib-1.3.1.tar.gz
