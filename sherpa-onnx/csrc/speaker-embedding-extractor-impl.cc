@@ -152,26 +152,35 @@ SpeakerEmbeddingExtractorImpl::Create(
   }
 #endif
 
-  ModelType model_type = ModelType::kUnknown;
-
-  {
-    model_type = GetModelType(config.model, config.debug);
+  const auto type = GetModelType(config.model, config.debug);
+  if (type == ModelType::kUnknown) {
+    SHERPA_ONNX_LOGE("Unknown model type for speaker embedding extractor!");
+    return nullptr;
   }
-
-  switch (model_type) {
-    case ModelType::kWeSpeaker:
-      // fall through
-    case ModelType::k3dSpeaker:
-      return std::make_unique<SpeakerEmbeddingExtractorGeneralImpl>(config);
-    case ModelType::kNeMo:
-      return std::make_unique<SpeakerEmbeddingExtractorNeMoImpl>(config);
-    case ModelType::kUnknown:
-      SHERPA_ONNX_LOGE("Unknown model type for speaker embedding extractor!");
-      return nullptr;
+  const auto open = [type](const SpeakerEmbeddingExtractorConfig &cfg)
+      -> std::unique_ptr<SpeakerEmbeddingExtractorImpl> {
+    if (type == ModelType::kNeMo) {
+      return std::make_unique<SpeakerEmbeddingExtractorNeMoImpl>(cfg);
+    }
+    return std::make_unique<SpeakerEmbeddingExtractorGeneralImpl>(cfg);
+  };
+#if defined(__APPLE__)
+  // 仅对无额外配置的 CoreML 声纹沿用 CPU 回退约定。只重试会话创建，
+  // 不能重放推理，回退结果也不能写入正常的加速缓存。
+  if (ToLowerAscii(config.provider) == "coreml") {
+    try {
+      return open(config);
+    } catch (const Ort::Exception &e) {
+      SHERPA_ONNX_LOGE("CoreML speaker session failed: %s. Retrying CPU",
+                       e.what());
+      if (config.provider_fallback) config.provider_fallback->store(true);
+      auto cpu = config;
+      cpu.provider = "cpu";
+      return open(cpu);
+    }
   }
-
-  // unreachable code
-  return nullptr;
+#endif
+  return open(config);
 }
 
 template <typename Manager>

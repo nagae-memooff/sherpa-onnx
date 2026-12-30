@@ -22,6 +22,7 @@
 #include "sherpa-onnx/csrc/file-utils.h"
 #include "sherpa-onnx/csrc/macros.h"
 #include "sherpa-onnx/csrc/onnx-utils.h"
+#include "sherpa-onnx/csrc/speaker-model-metadata.h"
 #include "sherpa-onnx/csrc/session.h"
 #include "sherpa-onnx/csrc/speaker-embedding-extractor-model-meta-data.h"
 #include "sherpa-onnx/csrc/text-utils.h"
@@ -79,12 +80,16 @@ class SpeakerEmbeddingExtractorModel::Impl {
       SHERPA_ONNX_LOGE(
           "Please pass model data or initialize the session outside of "
           "this function");
-      SHERPA_ONNX_EXIT(-1);
+      throw std::invalid_argument("Invalid speaker model or framework");
     }
 
     GetInputNames(sess_.get(), &input_names_, &input_names_ptr_);
 
     GetOutputNames(sess_.get(), &output_names_, &output_names_ptr_);
+
+    if (input_names_.empty() || output_names_.empty()) {
+      throw std::invalid_argument("Missing speaker model input or output");
+    }
 
     // get meta data
     Ort::ModelMetadata meta_data = sess_->GetModelMetadata();
@@ -98,18 +103,15 @@ class SpeakerEmbeddingExtractorModel::Impl {
 #endif
     }
 
-    Ort::AllocatorWithDefaultOptions allocator;  // used in the macro below
-    SHERPA_ONNX_READ_META_DATA(meta_data_.output_dim, "output_dim");
-    SHERPA_ONNX_READ_META_DATA(meta_data_.sample_rate, "sample_rate");
-    SHERPA_ONNX_READ_META_DATA(meta_data_.normalize_samples,
-                               "normalize_samples");
-    SHERPA_ONNX_READ_META_DATA_STR(meta_data_.language, "language");
+    SpeakerModelMetadata fields(meta_data);
+    meta_data_.output_dim = fields.Integer("output_dim");
+    meta_data_.sample_rate = fields.Integer("sample_rate");
+    meta_data_.normalize_samples = fields.Integer("normalize_samples", 0);
+    meta_data_.language = fields.Required("language");
 
-    SHERPA_ONNX_READ_META_DATA_STR_WITH_DEFAULT(
-        meta_data_.feature_normalize_type, "feature_normalize_type", "");
+    meta_data_.feature_normalize_type = fields.Optional("feature_normalize_type", "");
 
-    std::string framework;
-    SHERPA_ONNX_READ_META_DATA_STR(framework, "framework");
+    const auto framework = fields.Required("framework");
     if (framework != "wespeaker" && framework != "3d-speaker") {
 #if __OHOS__
       SHERPA_ONNX_LOGE(
@@ -119,7 +121,7 @@ class SpeakerEmbeddingExtractorModel::Impl {
       SHERPA_ONNX_LOGE("Expect a wespeaker or a 3d-speaker model, given: %s",
                        framework.c_str());
 #endif
-      SHERPA_ONNX_EXIT(-1);
+      throw std::invalid_argument("Invalid speaker model or framework");
     }
   }
 

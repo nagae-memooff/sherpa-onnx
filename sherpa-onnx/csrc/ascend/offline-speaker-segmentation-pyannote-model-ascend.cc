@@ -101,7 +101,7 @@ class OfflineSpeakerSegmentationPyannoteModelAscend::Impl {
           shape.size() > 0 ? static_cast<long long>(shape[0]) : -1LL,
           shape.size() > 1 ? static_cast<long long>(shape[1]) : -1LL,
           shape.size() > 2 ? static_cast<long long>(shape[2]) : -1LL);
-      SHERPA_ONNX_EXIT(-1);
+      throw std::invalid_argument("Invalid Ascend speaker input shape");
     }
 
     aclError ret = aclrtSetCurrentContext(*context_);
@@ -194,7 +194,7 @@ class OfflineSpeakerSegmentationPyannoteModelAscend::Impl {
           "Unsupported Ascend Pyannote segmentation model. Expected one "
           "float32 [B,1,160000] input and one float32 [B,589,7] output, "
           "where 1 <= B <= 16.");
-      SHERPA_ONNX_EXIT(-1);
+      throw std::invalid_argument("Incompatible Ascend speaker model");
     }
     model_batch_size_ = input_shapes[0][0];
   }

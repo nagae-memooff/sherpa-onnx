@@ -152,7 +152,7 @@ class SpeakerEmbeddingExtractorNeMoImpl : public SpeakerEmbeddingExtractorImpl {
         SHERPA_ONNX_LOGE("Unsupported feature_normalize_type: %s",
                          meta_data.feature_normalize_type.c_str());
 #endif
-        SHERPA_ONNX_EXIT(-1);
+        throw std::invalid_argument("Unsupported speaker feature normalization");
       }
     }
 

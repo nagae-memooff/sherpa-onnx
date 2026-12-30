@@ -109,7 +109,9 @@ Acl::Acl() {
 Acl::~Acl() {
   if (initialized_) {
     aclError ret = aclFinalize();
-    SHERPA_ONNX_ASCEND_CHECK(ret, "Failed to call aclFinalize");
+    if (ret != ACL_ERROR_NONE) {
+      SHERPA_ONNX_LOGE("aclFinalize failed: %d", ret);
+    }
   }
 }
 
@@ -121,7 +123,9 @@ AclContext::AclContext(int32_t device_id) {
 AclContext::~AclContext() {
   if (context_) {
     aclError ret = aclrtDestroyContext(context_);
-    SHERPA_ONNX_ASCEND_CHECK(ret, "Failed to call aclrtDestroyContext");
+    if (ret != ACL_ERROR_NONE) {
+      SHERPA_ONNX_LOGE("aclrtDestroyContext failed: %d", ret);
+    }
   }
 }
 
@@ -141,25 +145,31 @@ AclDevicePtr::AclDevicePtr(
 AclDevicePtr::~AclDevicePtr() {
   if (p_) {
     aclError ret = aclrtFree(p_);
-    SHERPA_ONNX_ASCEND_CHECK(ret, "Failed to call aclrtFree");
+    if (ret != ACL_ERROR_NONE) {
+      SHERPA_ONNX_LOGE("aclrtFree failed: %d", ret);
+    }
   }
 }
 
 AclModelDesc::AclModelDesc(uint32_t model_id) {
   p_ = aclmdlCreateDesc();
   if (!p_) {
-    SHERPA_ONNX_LOGE("Failed to call aclmdlCreateDesc");
-    SHERPA_ONNX_EXIT(-1);
+    throw std::runtime_error("Failed to call aclmdlCreateDesc");
   }
 
   aclError ret = aclmdlGetDesc(p_, model_id);
-  SHERPA_ONNX_ASCEND_CHECK(ret, "Failed to call aclmdlGetDesc");
+  if (ret != ACL_ERROR_NONE) {
+    aclmdlDestroyDesc(p_);
+    SHERPA_ONNX_ASCEND_CHECK(ret, "Failed to call aclmdlGetDesc");
+  }
 }
 
 AclModelDesc::~AclModelDesc() {
   if (p_) {
     aclError ret = aclmdlDestroyDesc(p_);
-    SHERPA_ONNX_ASCEND_CHECK(ret, "Failed to call aclmdlDestroyDesc");
+    if (ret != ACL_ERROR_NONE) {
+      SHERPA_ONNX_LOGE("aclmdlDestroyDesc failed: %d", ret);
+    }
   }
 }
 
@@ -168,23 +178,33 @@ AclModel::AclModel(const std::string &model_path) {
   SHERPA_ONNX_ASCEND_CHECK(ret,
                            "Failed to call aclmdlLoadFromFile from file '%s'",
                            model_path.c_str());
-  loaded_ = true;
-
-  Init();
+  try {
+    Init();
+    loaded_ = true;
+  } catch (...) {
+    aclmdlUnload(model_id_);
+    throw;
+  }
 }
 
 AclModel::AclModel(const void *model, size_t model_size) {
   aclError ret = aclmdlLoadFromMem(model, model_size, &model_id_);
   SHERPA_ONNX_ASCEND_CHECK(ret, "Failed to call aclmdlLoadFromMem");
-  loaded_ = true;
-
-  Init();
+  try {
+    Init();
+    loaded_ = true;
+  } catch (...) {
+    aclmdlUnload(model_id_);
+    throw;
+  }
 }
 
 AclModel::~AclModel() {
   if (loaded_) {
     aclError ret = aclmdlUnload(model_id_);
-    SHERPA_ONNX_ASCEND_CHECK(ret, "Failed to call aclmdlUnload");
+    if (ret != ACL_ERROR_NONE) {
+      SHERPA_ONNX_LOGE("aclmdlUnload failed: %d", ret);
+    }
   }
 }
 
@@ -336,15 +356,16 @@ std::string AclModel::GetInfo() const {
 AclMdlDataset::AclMdlDataset() {
   p_ = aclmdlCreateDataset();
   if (!p_) {
-    SHERPA_ONNX_LOGE("Failed to call aclmdlCreateDataset");
-    SHERPA_ONNX_EXIT(-1);
+    throw std::runtime_error("Failed to call aclmdlCreateDataset");
   }
 }
 
 AclMdlDataset::~AclMdlDataset() {
   if (p_) {
     aclError ret = aclmdlDestroyDataset(p_);
-    SHERPA_ONNX_ASCEND_CHECK(ret, "Failed to call aclmdlDestroyDataset");
+    if (ret != ACL_ERROR_NONE) {
+      SHERPA_ONNX_LOGE("aclmdlDestroyDataset failed: %d", ret);
+    }
   }
 }
 
@@ -365,8 +386,7 @@ AclDataBuffer::AclDataBuffer(void *data, size_t size) {
   p_ = aclCreateDataBuffer(data, size);
 
   if (!p_) {
-    SHERPA_ONNX_LOGE("Failed to call aclCreateDataBuffer");
-    SHERPA_ONNX_EXIT(-1);
+    throw std::runtime_error("Failed to call aclCreateDataBuffer");
   }
 }
 
@@ -375,7 +395,9 @@ AclDataBuffer::~AclDataBuffer() { Release(); }
 void AclDataBuffer::Release() {
   if (p_) {
     aclError ret = aclDestroyDataBuffer(p_);
-    SHERPA_ONNX_ASCEND_CHECK(ret, "Failed to call aclDestroyDataBuffer");
+    if (ret != ACL_ERROR_NONE) {
+      SHERPA_ONNX_LOGE("aclDestroyDataBuffer failed: %d", ret);
+    }
   }
   p_ = nullptr;
 }
@@ -384,8 +406,7 @@ AclTensorDesc::AclTensorDesc(aclDataType data_type, int num_dims,
                              const int64_t *dims, aclFormat format) {
   p_ = aclCreateTensorDesc(data_type, num_dims, dims, format);
   if (!p_) {
-    SHERPA_ONNX_LOGE("Failed to call aclCreateTensorDesc");
-    SHERPA_ONNX_EXIT(-1);
+    throw std::runtime_error("Failed to call aclCreateTensorDesc");
   }
 }
 

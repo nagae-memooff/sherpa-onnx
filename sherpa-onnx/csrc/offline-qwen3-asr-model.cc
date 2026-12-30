@@ -44,6 +44,11 @@ namespace sherpa_onnx {
 
 namespace {
 
+// 保留各检查点的详细日志。C API 对创建和解码异常已有错误返回路径。
+[[noreturn]] void ThrowQwen3Error(const char *operation) {
+  throw std::runtime_error(std::string("Qwen3-ASR failure in ") + operation);
+}
+
 constexpr int32_t kDecoderCachePositionInputIndex = 3;
 constexpr int32_t kDecoderPastKvInputStartIndex = 4;
 
@@ -67,7 +72,7 @@ inline size_t ElemBytesFromTensorType(ONNXTensorElementDataType t) {
     default:
       SHERPA_ONNX_LOGE("Unsupported tensor element type: %d",
                        static_cast<int>(t));
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
       return 0;
   }
 }
@@ -105,7 +110,7 @@ inline Ort::Value AllocTensorByElemType(OrtAllocator *alloc,
     default:
       SHERPA_ONNX_LOGE("AllocTensorByElemType: unsupported elem_type=%d",
                        static_cast<int>(t));
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
       return AllocTensor<float>(alloc, shape);
   }
 }
@@ -268,7 +273,7 @@ class CudaRuntime {
     if (!memcpy_ || !memset_) {
       SHERPA_ONNX_LOGE(
           "Failed to load cudaMemcpy/cudaMemset from the CUDA runtime");
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
   }
 
@@ -277,7 +282,7 @@ class CudaRuntime {
     const char *message =
         get_error_string_ ? get_error_string_(rc) : "unknown CUDA error";
     SHERPA_ONNX_LOGE("%s failed: CUDA error %d (%s)", operation, rc, message);
-    SHERPA_ONNX_EXIT(-1);
+    ThrowQwen3Error(__func__);
   }
 
   MemcpyFn memcpy_ = nullptr;
@@ -404,7 +409,7 @@ class OfflineQwen3ASRModel::Impl {
         shape[2] <= 0) {
       SHERPA_ONNX_LOGE(
           "CopyLastLogitsRowToCpu: expected logits shape [B,T,V]");
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
 
     const auto elem_type = static_cast<ONNXTensorElementDataType>(
@@ -582,7 +587,7 @@ class OfflineQwen3ASRModel::Impl {
       auto outs = binding.GetOutputValues();
       if (outs.empty()) {
         SHERPA_ONNX_LOGE("ForwardConvFrontend: empty outputs");
-        SHERPA_ONNX_EXIT(-1);
+        ThrowQwen3Error(__func__);
       }
       return std::move(outs[0]);
     }
@@ -593,7 +598,7 @@ class OfflineQwen3ASRModel::Impl {
         conv_output_names_ptr_.data(), conv_output_names_ptr_.size());
     if (outputs.empty()) {
       SHERPA_ONNX_LOGE("ForwardConvFrontend: empty outputs");
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
     return std::move(outputs[0]);
   }
@@ -608,7 +613,7 @@ class OfflineQwen3ASRModel::Impl {
           "ForwardEncoder: feature_attention_mask must be bool, got "
           "elem_type=%d",
           static_cast<int>(mask_type));
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
 
     if (use_cuda_iobinding_) {
@@ -622,7 +627,7 @@ class OfflineQwen3ASRModel::Impl {
       auto outs = binding.GetOutputValues();
       if (outs.empty()) {
         SHERPA_ONNX_LOGE("ForwardEncoder: empty outputs");
-        SHERPA_ONNX_EXIT(-1);
+        ThrowQwen3Error(__func__);
       }
       return std::move(outs[0]);
     }
@@ -634,7 +639,7 @@ class OfflineQwen3ASRModel::Impl {
         encoder_output_names_ptr_.data(), encoder_output_names_ptr_.size());
     if (outputs.empty()) {
       SHERPA_ONNX_LOGE("ForwardEncoder: empty outputs");
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
     return std::move(outputs[0]);
   }
@@ -646,12 +651,12 @@ class OfflineQwen3ASRModel::Impl {
     if (static_cast<int32_t>(cache_kv.size()) != num_layers_) {
       SHERPA_ONNX_LOGE("ForwardLLM: cache_kv size (%zu) != num_layers (%d)",
                        cache_kv.size(), num_layers_);
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
 
     if (!audio_features.IsTensor()) {
       SHERPA_ONNX_LOGE("ForwardLLM: audio_features is not a tensor");
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
 
     auto af_info = audio_features.GetTensorTypeAndShapeInfo();
@@ -659,7 +664,7 @@ class OfflineQwen3ASRModel::Impl {
     if (af_shape.size() != 3) {
       SHERPA_ONNX_LOGE(
           "ForwardLLM: audio_features must be 3D tensor [B, A, H]");
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
 
     std::vector<Ort::Value> inputs;
@@ -712,7 +717,7 @@ class OfflineQwen3ASRModel::Impl {
 
     if (outputs.empty()) {
       SHERPA_ONNX_LOGE("ForwardLLM: empty outputs");
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
 
     Ort::Value logits = use_cuda_device_cache_
@@ -721,7 +726,7 @@ class OfflineQwen3ASRModel::Impl {
 
     if (!logits.IsTensor()) {
       SHERPA_ONNX_LOGE("ForwardLLM: logits is not a tensor");
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
 
     auto logits_info = logits.GetTensorTypeAndShapeInfo();
@@ -731,7 +736,7 @@ class OfflineQwen3ASRModel::Impl {
       SHERPA_ONNX_LOGE(
           "ForwardLLM: output count mismatch: expect 1+2*num_layers, got %zu",
           outputs.size());
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
     if (logits_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT &&
         logits_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16 &&
@@ -739,7 +744,7 @@ class OfflineQwen3ASRModel::Impl {
       SHERPA_ONNX_LOGE(
           "ForwardLLM: logits must be float32 or float16, got elem_type=%d",
           (int)logits_type);
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
 
     int32_t inferred_layers = static_cast<int32_t>((outputs.size() - 1) / 2);
@@ -747,7 +752,7 @@ class OfflineQwen3ASRModel::Impl {
       SHERPA_ONNX_LOGE(
           "ForwardLLM: KV outputs layers mismatch: expected=%d, got=%d",
           num_layers_, inferred_layers);
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
 
     std::vector<std::pair<Ort::Value, Ort::Value>> kv_outputs;
@@ -768,7 +773,7 @@ class OfflineQwen3ASRModel::Impl {
     auto &tpl = past_key_shape_tpl_;
     if (tpl.size() < 4) {
       SHERPA_ONNX_LOGE("Invalid KV cache shape template, expected >=4 dims");
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
     int64_t kv_h = tpl[2];
     int64_t hd = tpl[3];
@@ -811,12 +816,12 @@ class OfflineQwen3ASRModel::Impl {
       SHERPA_ONNX_LOGE(
           "ApplyKvDeltaInplace: invalid kv sizes: cache=%zu delta=%zu",
           cache_kv ? cache_kv->size() : 0, kv_delta.size());
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
 
     if (!cache_position.IsTensor()) {
       SHERPA_ONNX_LOGE("ApplyKvDeltaInplace: cache_position is not a tensor");
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
 
     auto pos_info = cache_position.GetTensorTypeAndShapeInfo();
@@ -824,19 +829,19 @@ class OfflineQwen3ASRModel::Impl {
       SHERPA_ONNX_LOGE(
           "ApplyKvDeltaInplace: cache_position must be int64, got %d",
           static_cast<int32_t>(pos_info.GetElementType()));
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
     auto pos_shape = pos_info.GetShape();
     if (pos_shape.size() != 1) {
       SHERPA_ONNX_LOGE(
           "ApplyKvDeltaInplace: cache_position must be 1-D, got %zu-D",
           pos_shape.size());
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
     int64_t S = pos_shape.empty() ? 0 : pos_shape[0];
     if (S <= 0) {
       SHERPA_ONNX_LOGE("ApplyKvDeltaInplace: cache_position has invalid shape");
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
 
     const int64_t *pos_data = cache_position.GetTensorData<int64_t>();
@@ -845,7 +850,7 @@ class OfflineQwen3ASRModel::Impl {
     if (pos0 < 0) {
       SHERPA_ONNX_LOGE("ApplyKvDeltaInplace: pos0 < 0 (%d)",
                        static_cast<int32_t>(pos0));
-      SHERPA_ONNX_EXIT(-1);
+      ThrowQwen3Error(__func__);
     }
     if (pos0 + S > max_total_len_) {
       SHERPA_ONNX_LOGE(
@@ -872,7 +877,7 @@ class OfflineQwen3ASRModel::Impl {
       if (ck_shape.size() < 4 || cv_shape.size() < 4 || dk_shape.size() < 4 ||
           dv_shape.size() < 4) {
         SHERPA_ONNX_LOGE("ApplyKvDeltaInplace: KV tensors must be >= 4-D");
-        SHERPA_ONNX_EXIT(-1);
+        ThrowQwen3Error(__func__);
       }
 
       int64_t B = ck_shape[0];
@@ -880,13 +885,13 @@ class OfflineQwen3ASRModel::Impl {
       int64_t hd = ck_shape[3];
       if (B <= 0 || kv_h <= 0 || hd <= 0) {
         SHERPA_ONNX_LOGE("ApplyKvDeltaInplace: invalid cache key shape");
-        SHERPA_ONNX_EXIT(-1);
+        ThrowQwen3Error(__func__);
       }
 
       if (dk_shape[0] != B || dv_shape[0] != B || dk_shape[2] != kv_h ||
           dv_shape[2] != kv_h || dk_shape[3] != hd || dv_shape[3] != hd) {
         SHERPA_ONNX_LOGE("ApplyKvDeltaInplace: delta shape mismatch");
-        SHERPA_ONNX_EXIT(-1);
+        ThrowQwen3Error(__func__);
       }
 
       auto ck_type =
@@ -902,14 +907,14 @@ class OfflineQwen3ASRModel::Impl {
         SHERPA_ONNX_LOGE(
             "ApplyKvDeltaInplace: key elem_type mismatch: cache=%d delta=%d",
             static_cast<int>(ck_type), static_cast<int>(dk_type));
-        SHERPA_ONNX_EXIT(-1);
+        ThrowQwen3Error(__func__);
       }
 
       if (cv_type != dv_type) {
         SHERPA_ONNX_LOGE(
             "ApplyKvDeltaInplace: value elem_type mismatch: cache=%d delta=%d",
             static_cast<int>(cv_type), static_cast<int>(dv_type));
-        SHERPA_ONNX_EXIT(-1);
+        ThrowQwen3Error(__func__);
       }
 
       if (dk_shape[1] != dv_shape[1]) {
@@ -918,7 +923,7 @@ class OfflineQwen3ASRModel::Impl {
             "%d",
             static_cast<int32_t>(dk_shape[1]),
             static_cast<int32_t>(dv_shape[1]));
-        SHERPA_ONNX_EXIT(-1);
+        ThrowQwen3Error(__func__);
       }
 
       size_t key_bytes_per_pos = static_cast<size_t>(kv_h) *

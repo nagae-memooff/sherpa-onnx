@@ -22,6 +22,7 @@
 
 #include "sherpa-onnx/csrc/file-utils.h"
 #include "sherpa-onnx/csrc/onnx-utils.h"
+#include "sherpa-onnx/csrc/speaker-model-metadata.h"
 #include "sherpa-onnx/csrc/session.h"
 #include "sherpa-onnx/csrc/text-utils.h"
 
@@ -93,12 +94,16 @@ class OfflineSpeakerSegmentationPyannoteModel::Impl {
       SHERPA_ONNX_LOGE(
           "Please pass model data or initialize the session outside of "
           "this function");
-      SHERPA_ONNX_EXIT(-1);
+      throw std::invalid_argument("Invalid speaker model or framework");
     }
 
     GetInputNames(sess_.get(), &input_names_, &input_names_ptr_);
 
     GetOutputNames(sess_.get(), &output_names_, &output_names_ptr_);
+
+    if (input_names_.empty() || output_names_.empty()) {
+      throw std::invalid_argument("Missing speaker model input or output");
+    }
 
     // get meta data
     Ort::ModelMetadata meta_data = sess_->GetModelMetadata();
@@ -112,9 +117,9 @@ class OfflineSpeakerSegmentationPyannoteModel::Impl {
 #endif
     }
 
-    Ort::AllocatorWithDefaultOptions allocator;  // used in the macro below
-    SHERPA_ONNX_READ_META_DATA(meta_data_.sample_rate, "sample_rate");
-    SHERPA_ONNX_READ_META_DATA(meta_data_.window_size, "window_size");
+    SpeakerModelMetadata fields(meta_data);
+    meta_data_.sample_rate = fields.Integer("sample_rate");
+    meta_data_.window_size = fields.Integer("window_size");
 
     const double window_shift =
         static_cast<double>(config_.pyannote.window_shift_ratio) *
@@ -140,14 +145,11 @@ class OfflineSpeakerSegmentationPyannoteModel::Impl {
                        meta_data_.window_shift);
     }
 
-    SHERPA_ONNX_READ_META_DATA(meta_data_.receptive_field_size,
-                               "receptive_field_size");
-    SHERPA_ONNX_READ_META_DATA(meta_data_.receptive_field_shift,
-                               "receptive_field_shift");
-    SHERPA_ONNX_READ_META_DATA(meta_data_.num_speakers, "num_speakers");
-    SHERPA_ONNX_READ_META_DATA(meta_data_.powerset_max_classes,
-                               "powerset_max_classes");
-    SHERPA_ONNX_READ_META_DATA(meta_data_.num_classes, "num_classes");
+    meta_data_.receptive_field_size = fields.Integer("receptive_field_size");
+    meta_data_.receptive_field_shift = fields.Integer("receptive_field_shift");
+    meta_data_.num_speakers = fields.Integer("num_speakers");
+    meta_data_.powerset_max_classes = fields.Integer("powerset_max_classes", 0);
+    meta_data_.num_classes = fields.Integer("num_classes");
   }
 
  private:

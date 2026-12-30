@@ -184,6 +184,12 @@ bool OfflineModelConfig::Validate() const {
   }
 
   if (!qwen3_asr.conv_frontend.empty()) {
+    // 共享模型创建不经过 OfflineRecognizerImpl::Create，也必须拒绝。
+    if (ToLowerAscii(Trim(provider.substr(0, provider.find(':')))) ==
+        "ascend") {
+      SHERPA_ONNX_LOGE("Qwen3-ASR does not support the Ascend provider");
+      return false;
+    }
     return qwen3_asr.Validate();
   }
 

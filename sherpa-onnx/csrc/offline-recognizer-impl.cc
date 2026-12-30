@@ -4,6 +4,7 @@
 
 #include "sherpa-onnx/csrc/offline-recognizer-impl.h"
 
+#include <stdexcept>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -173,16 +174,14 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
       SHERPA_ONNX_LOGE(
           "Only SenseVoice, Paraformer, Whisper, and Zipformer CTC models are "
           "currently supported by Ascend NPU for non-streaming ASR.");
-      SHERPA_ONNX_EXIT(-1);
-      return nullptr;
+      throw std::invalid_argument("Unsupported Ascend ASR model");
     }
 #else
     SHERPA_ONNX_LOGE(
         "Please rebuild sherpa-onnx with -DSHERPA_ONNX_ENABLE_ASCEND_NPU=ON if "
         "you want to use Ascend NPU. See also "
         "https://k2-fsa.github.io/sherpa/onnx/ascend/install.html");
-    SHERPA_ONNX_EXIT(-1);
-    return nullptr;
+    throw std::invalid_argument("Ascend ASR is not compiled in");
 #endif
   }
 
@@ -551,16 +550,14 @@ std::unique_ptr<OfflineRecognizerImpl> OfflineRecognizerImpl::Create(
       SHERPA_ONNX_LOGE(
           "Only SenseVoice, Paraformer, Whisper, and Zipformer CTC models are "
           "currently supported by Ascend NPU for non-streaming ASR.");
-      SHERPA_ONNX_EXIT(-1);
-      return nullptr;
+      throw std::invalid_argument("Unsupported Ascend ASR model");
     }
 #else
     SHERPA_ONNX_LOGE(
         "Please rebuild sherpa-onnx with -DSHERPA_ONNX_ENABLE_ASCEND_NPU=ON if "
         "you want to use Ascend NPU. See also "
         "https://k2-fsa.github.io/sherpa/onnx/ascend/install.html");
-    SHERPA_ONNX_EXIT(-1);
-    return nullptr;
+    throw std::invalid_argument("Ascend ASR is not compiled in");
 #endif
   }
 

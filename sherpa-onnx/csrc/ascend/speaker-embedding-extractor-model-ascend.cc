@@ -31,7 +31,12 @@ constexpr int64_t kMaxFrames = 1000;
 // inference that is still using CANN on another thread.
 void EnsureAclInitialized() {
   static std::once_flag once;
-  std::call_once(once, []() { (void)aclInit(nullptr); });
+  std::call_once(once, []() {
+    const auto ret = aclInit(nullptr);
+    if (ret != ACL_ERROR_REPEAT_INITIALIZE) {
+      SHERPA_ONNX_ASCEND_CHECK(ret, "Failed to call aclInit");
+    }
+  });
 }
 
 }  // namespace
@@ -88,7 +93,7 @@ class SpeakerEmbeddingExtractorModelAscend::Impl {
           shape.size() > 0 ? static_cast<long long>(shape[0]) : -1LL,
           shape.size() > 1 ? static_cast<long long>(shape[1]) : -1LL,
           shape.size() > 2 ? static_cast<long long>(shape[2]) : -1LL);
-      SHERPA_ONNX_EXIT(-1);
+      throw std::invalid_argument("Invalid Ascend speaker input shape");
     }
 
     const size_t input_bytes = static_cast<size_t>(shape[0] * shape[1] *
@@ -132,12 +137,16 @@ class SpeakerEmbeddingExtractorModelAscend::Impl {
     const auto &output_shapes = model_->GetOutputShapes();
     if (input_shapes.size() != 1 || output_shapes.size() != 1 ||
         input_shapes[0].size() != 3 || output_shapes[0].size() != 2 ||
+        model_->GetInputDataTypes() != std::vector<aclDataType>{ACL_FLOAT} ||
+        model_->GetOutputDataTypes() != std::vector<aclDataType>{ACL_FLOAT} ||
+        input_shapes[0][0] != kBatchSize || input_shapes[0][1] != -1 ||
+        output_shapes[0][0] != kBatchSize ||
         input_shapes[0].back() != kFeatureDim ||
         output_shapes[0].back() != kEmbeddingDim) {
       SHERPA_ONNX_LOGE(
           "Unsupported Ascend speaker embedding model. Expected one "
           "[1,T,80] input and one [1,256] output.");
-      SHERPA_ONNX_EXIT(-1);
+      throw std::invalid_argument("Incompatible Ascend speaker model");
     }
   }
 

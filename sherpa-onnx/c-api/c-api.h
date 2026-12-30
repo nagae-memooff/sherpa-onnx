@@ -4125,6 +4125,8 @@ typedef struct SherpaOnnxOfflineSpeakerDiarization
 // 本 fork 与 Scribe 之间的内部查询。只有匹配的新头与库提供这三个符号。
 // 不改变配置或结果结构。未定义此宏的旧版本不能证明加速请求未回退。
 #define SHERPA_ONNX_HAS_SPEAKER_PROVIDER_STATUS 1
+// 需要使用配套的库。专用 OM 加载、签名和执行错误由 C API 返回失败。
+#define SHERPA_ONNX_HAS_ASCEND_SPEAKER_ERROR_HANDLING 1
 
 // 接收完整的 provider[:配置路径]。返回 1 仅表示可以尝试注册，
 // 不会加载模型、注册 EP 或验证硬件与节点执行情况。

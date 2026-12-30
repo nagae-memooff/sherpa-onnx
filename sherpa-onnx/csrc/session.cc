@@ -97,7 +97,7 @@ static bool SplitProviderAndConfig(
   }
   if (config_path.empty()) {
     SHERPA_ONNX_LOGE("Provider config path is empty: %s", s.c_str());
-    SHERPA_ONNX_EXIT(-1);
+    throw std::invalid_argument("Invalid provider config path");
   }
   auto is = OpenInputFile(config_path);
   if (!is.is_open()) {
@@ -107,7 +107,7 @@ static bool SplitProviderAndConfig(
     }
     SHERPA_ONNX_LOGE("Failed to open provider config file: %s",
                      config_path.c_str());
-    SHERPA_ONNX_EXIT(-1);
+    throw std::invalid_argument("Invalid provider config path");
   }
 
   // 每行 key=value，忽略空行和 # 注释。错误行及 DEBUG 诊断不打印配置正文。
@@ -322,7 +322,7 @@ static Ort::SessionOptions ConfigureSessionOptions(
         SHERPA_ONNX_LOGE(
             "Tensorrt support for Online models only,"
             "Must be extended for offline and others");
-        SHERPA_ONNX_EXIT(1);
+        throw std::invalid_argument("TensorRT requires online models");
       }
       auto trt_config = provider_config->trt_config;
       struct TrtPairs {
